@@ -6,6 +6,7 @@ using System.Text.RegularExpressions;
 using System.Windows;
 using System.Windows.Input;
 using Microsoft.Data.Sqlite;
+using Microsoft.Win32;
 
 namespace CronosLocalSearch;
 
@@ -55,6 +56,37 @@ public partial class MainWindow : Window
         {
             DriveStatus.Text = "Ошибка чтения диска";
             FooterStatus.Text = "Не удалось прочитать папку выгрузок: " + ex.Message;
+        }
+    }
+
+    private async void ConnectExport_Click(object sender, RoutedEventArgs e)
+    {
+        if (!Directory.Exists(@"X:\\"))
+        {
+            FooterStatus.Text = "Подключите диск X: перед добавлением источника.";
+            return;
+        }
+
+        var picker = new OpenFileDialog
+        {
+            Title = "Выберите текстовые выгрузки Cronos с диска X:",
+            Filter = "Текстовые выгрузки (*.txt)|*.txt",
+            Multiselect = true,
+            CheckFileExists = true,
+            InitialDirectory = ExportDirectory
+        };
+        if (picker.ShowDialog(this) != true)
+            return;
+
+        try
+        {
+            await Task.Run(() => ExportIndexer.AddConnectedFiles(ExportDirectory, picker.FileNames));
+            await RefreshSourcesAsync();
+            FooterStatus.Text = "Источники подключены. Выберите нужные слева и выполните общий поиск.";
+        }
+        catch (Exception ex)
+        {
+            FooterStatus.Text = "Не удалось подключить выгрузку: " + ex.Message;
         }
     }
 
@@ -167,22 +199,69 @@ internal static class ExportIndexer
 
     public static List<string> ListTextFiles(string root)
     {
-        if (!Directory.Exists(root))
-            return new List<string>();
-        var options = new EnumerationOptions
+        var files = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (Directory.Exists(root))
         {
-            RecurseSubdirectories = true,
-            IgnoreInaccessible = true,
-            AttributesToSkip = FileAttributes.ReparsePoint
-        };
-        return Directory.EnumerateFiles(root, "*.txt", options)
-            .Take(5000)
-            .OrderBy(p => p, StringComparer.OrdinalIgnoreCase)
-            .ToList();
+            var options = new EnumerationOptions
+            {
+                RecurseSubdirectories = true,
+                IgnoreInaccessible = true,
+                AttributesToSkip = FileAttributes.ReparsePoint
+            };
+            foreach (var path in Directory.EnumerateFiles(root, "*.txt", options).Take(5000))
+                files.Add(Path.GetFullPath(path));
+        }
+
+        var configPath = Path.Combine(root, ".connected-exports.json");
+        if (File.Exists(configPath))
+        {
+            try
+            {
+                var connected = JsonSerializer.Deserialize<List<string>>(File.ReadAllText(configPath)) ?? new();
+                foreach (var path in connected)
+                {
+                    if (File.Exists(path) && Path.GetExtension(path).Equals(".txt", StringComparison.OrdinalIgnoreCase) && IsOnXDrive(path))
+                        files.Add(Path.GetFullPath(path));
+                }
+            }
+            catch (JsonException) { }
+            catch (IOException) { }
+        }
+        return files.OrderBy(p => p, StringComparer.OrdinalIgnoreCase).ToList();
     }
 
     public static string GetSourceId(string root, string path) =>
-        Path.GetRelativePath(root, path).Replace(Path.DirectorySeparatorChar, '/');
+        Path.GetFullPath(path).ToUpperInvariant();
+
+    public static void AddConnectedFiles(string root, IEnumerable<string> paths)
+    {
+        if (!Directory.Exists(@"X:\\"))
+            throw new InvalidOperationException("Диск X: отключён.");
+        var configPath = Path.Combine(root, ".connected-exports.json");
+        var connected = File.Exists(configPath)
+            ? JsonSerializer.Deserialize<List<string>>(File.ReadAllText(configPath)) ?? new List<string>()
+            : new List<string>();
+
+        foreach (var path in paths)
+        {
+            var fullPath = Path.GetFullPath(path);
+            if (!fullPath.EndsWith(".txt", StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("Подключать можно только текстовые выгрузки .txt.");
+            if (!File.Exists(fullPath))
+                throw new FileNotFoundException("Файл выгрузки не найден.", fullPath);
+            if (!IsOnXDrive(fullPath))
+                throw new InvalidOperationException("Для локального хранения выберите выгрузки на диске X:.");
+            if (!connected.Contains(fullPath, StringComparer.OrdinalIgnoreCase))
+                connected.Add(fullPath);
+        }
+
+        File.WriteAllText(configPath,
+            JsonSerializer.Serialize(connected, JsonOptions),
+            new UTF8Encoding(false));
+    }
+
+    private static bool IsOnXDrive(string path) =>
+        string.Equals(Path.GetPathRoot(Path.GetFullPath(path)), @"X:\\", StringComparison.OrdinalIgnoreCase);
 
     private static string DatabasePath(string root) => Path.Combine(root, ".local-index.sqlite3");
 
