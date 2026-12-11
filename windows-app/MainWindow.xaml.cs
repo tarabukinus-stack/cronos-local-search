@@ -50,7 +50,7 @@ public partial class MainWindow : Window
             DriveStatus.Text = "Диск X: подключён";
             DriveBadge.Background = System.Windows.Media.Brushes.Honeydew;
             FooterStatus.Text = Sources.Count == 0
-                ? "Добавьте текстовые выгрузки Cronos в папку exports на диске X:."
+                ? "Добавьте выгрузки .txt, .csv, .xls или .xlsx в папку exports либо подключите файл с диска X:."
                 : "Источников: " + Sources.Count + ". Выберите базы и выполните глобальный поиск.";
             CountStatus.Text = "";
         }
@@ -71,8 +71,8 @@ public partial class MainWindow : Window
 
         var picker = new OpenFileDialog
         {
-            Title = "Выберите текстовые выгрузки Cronos с диска X:",
-            Filter = "Текстовые выгрузки (*.txt)|*.txt",
+            Title = "Выберите выгрузки Cronos с диска X:",
+            Filter = "Выгрузки Cronos (*.txt;*.csv;*.xls;*.xlsx)|*.txt;*.csv;*.xls;*.xlsx|Все файлы (*.*)|*.*",
             Multiselect = true,
             CheckFileExists = true,
             InitialDirectory = ExportDirectory
@@ -315,7 +315,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS search_index USING
         Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
         var files = ListDataFiles(root);
         if (files.Count == 0)
-            throw new InvalidOperationException("В папке exports нет текстовых файлов .txt.");
+            throw new InvalidOperationException("В папке exports нет поддерживаемых выгрузок (.txt, .csv, .xls, .xlsx). Добавьте или подключите файл с диска X:.");
 
         using var connection = Open(root);
         RefreshIndex(connection, root, files);
