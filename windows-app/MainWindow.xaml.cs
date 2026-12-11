@@ -169,15 +169,30 @@ public partial class MainWindow : Window
         ClearButton.IsEnabled = false;
         QueryBox.IsEnabled = false;
         SourceList.IsEnabled = false;
+        ProgressPanel.Visibility = Visibility.Visible;
+        SearchProgressBar.Value = 0;
+        ProgressPercent.Text = "0%";
+        ProgressMessage.Text = "Подготовка файлов…";
+        MarqueeProgress.Visibility = Visibility.Visible;
         FooterStatus.Text = "Индексирую выбранные папки. Повторный запуск поиска временно заблокирован…";
         CountStatus.Text = "";
+        var searchProgress = new Progress<IndexProgress>(state =>
+        {
+            SearchProgressBar.Value = Math.Clamp(state.Percent, 0, 100);
+            ProgressPercent.Text = Math.Round(state.Percent).ToString("0") + "%";
+            ProgressMessage.Text = state.Message;
+        });
         try
         {
-            var outcome = await Task.Run(() => ExportIndexer.Search(ExportDirectory, query, selected));
+            var outcome = await Task.Run(() => ExportIndexer.Search(ExportDirectory, query, selected, searchProgress));
             Results.Clear();
             foreach (var result in outcome.Results)
                 Results.Add(result);
 
+            SearchProgressBar.Value = 100;
+            ProgressPercent.Text = "100%";
+            ProgressMessage.Text = "Поиск завершён";
+            MarqueeProgress.Visibility = Visibility.Collapsed;
             CountStatus.Text = outcome.Total.ToString("N0") + " совпадений";
             FooterStatus.Text = outcome.Results.Count == 0
                 ? "Совпадений не найдено. Попробуйте изменить запрос."
@@ -189,6 +204,8 @@ public partial class MainWindow : Window
         {
             Results.Clear();
             CountStatus.Text = "";
+            ProgressMessage.Text = "Поиск остановлен из-за ошибки";
+            MarqueeProgress.Visibility = Visibility.Collapsed;
             FooterStatus.Text = "Ошибка поиска: " + ex.Message;
         }
         finally
@@ -244,6 +261,8 @@ public sealed class SearchOutcome
     public List<SearchResult> Results { get; init; } = new();
 }
 
+public sealed record IndexProgress(double Percent, string Message);
+
 internal static class ExportIndexer
 {
     private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = false };
@@ -260,7 +279,7 @@ internal static class ExportIndexer
                 var connected = JsonSerializer.Deserialize<List<string>>(File.ReadAllText(configPath)) ?? new();
                 foreach (var path in connected)
                     if (Directory.Exists(path) && IsOnXDrive(path) && !IsDriveRoot(path))
-                        folders.Add(Path.GetFullPath(path));
+                        AddSourceFolderOrChildren(folders, path);
             }
             catch (JsonException) { }
             catch (IOException) { }
@@ -275,16 +294,60 @@ internal static class ExportIndexer
                 var connected = JsonSerializer.Deserialize<List<string>>(File.ReadAllText(fileConfigPath)) ?? new();
                 foreach (var path in connected)
                     if (File.Exists(path) && IsSupportedExport(path) && IsOnXDrive(path))
-                        folders.Add(Path.GetDirectoryName(Path.GetFullPath(path))!);
+                        AddSourceFolderOrChildren(folders, Path.GetDirectoryName(Path.GetFullPath(path))!);
             }
             catch (JsonException) { }
             catch (IOException) { }
         }
 
-        if (Directory.Exists(root) && Directory.EnumerateFiles(root).Any(IsSupportedExport))
-            folders.Add(Path.GetFullPath(root));
+        if (Directory.Exists(root))
+            AddSourceFolderOrChildren(folders, root);
 
         return folders.OrderBy(p => p, StringComparer.OrdinalIgnoreCase).ToList();
+    }
+
+    private static void AddSourceFolderOrChildren(HashSet<string> folders, string path)
+    {
+        var fullPath = Path.GetFullPath(path);
+        if (HasSupportedExport(fullPath, directOnly: true))
+        {
+            folders.Add(fullPath);
+            return;
+        }
+
+        try
+        {
+            foreach (var child in Directory.EnumerateDirectories(fullPath))
+            {
+                if (HasSupportedExport(child, directOnly: false))
+                    folders.Add(Path.GetFullPath(child));
+            }
+        }
+        catch (UnauthorizedAccessException) { }
+        catch (IOException) { }
+    }
+
+    private static bool HasSupportedExport(string folder, bool directOnly)
+    {
+        if (!Directory.Exists(folder))
+            return false;
+        var options = new EnumerationOptions
+        {
+            RecurseSubdirectories = !directOnly,
+            IgnoreInaccessible = true,
+            AttributesToSkip = FileAttributes.ReparsePoint
+        };
+        foreach (var extension in new[] { ".txt", ".csv", ".xls", ".xlsx" })
+        {
+            try
+            {
+                if (Directory.EnumerateFiles(folder, "*" + extension, options).Any())
+                    return true;
+            }
+            catch (UnauthorizedAccessException) { }
+            catch (IOException) { }
+        }
+        return false;
     }
 
     public static string GetFolderDisplayName(string root, string folder)
@@ -474,7 +537,8 @@ CREATE VIRTUAL TABLE IF NOT EXISTS search_index USING
         return connection;
     }
 
-    public static SearchOutcome Search(string root, string text, IReadOnlyCollection<string> selectedSources)
+    public static SearchOutcome Search(string root, string text, IReadOnlyCollection<string> selectedSources,
+        IProgress<IndexProgress>? progress = null)
     {
         Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
         var folders = selectedSources
@@ -491,14 +555,19 @@ CREATE VIRTUAL TABLE IF NOT EXISTS search_index USING
 
         var fileSourceIds = files.Select(path => GetSourceId(root, path)).ToArray();
         using var connection = Open(root);
-        RefreshIndex(connection, root, files, folders);
+        progress?.Report(new IndexProgress(0, "Подготовка индекса…"));
+        RefreshIndex(connection, root, files, folders, progress);
+        progress?.Report(new IndexProgress(99, "Поиск по индексу…"));
 
         var words = Tokens.Matches(text.ToLowerInvariant().Replace('ё', 'е'))
             .Select(m => m.Value)
             .Distinct(StringComparer.Ordinal)
             .ToArray();
         if (words.Length == 0)
+        {
+            progress?.Report(new IndexProgress(100, "Поиск завершён"));
             return new SearchOutcome();
+        }
 
         var match = string.Join(" AND ", words.Select(w => "\"" + w.Replace("\"", "") + "\"*"));
         using var command = connection.CreateCommand();
@@ -538,12 +607,16 @@ CREATE VIRTUAL TABLE IF NOT EXISTS search_index USING
                 FieldsText = string.Join(Environment.NewLine, fields.Select(kv => kv.Key + ": " + kv.Value))
             });
         }
+        progress?.Report(new IndexProgress(100, "Поиск завершён"));
         return new SearchOutcome { Total = total, Results = results };
     }
 
-    private static void RefreshIndex(SqliteConnection connection, string root, List<string> files, IReadOnlyCollection<string> selectedFolders)
+    private static void RefreshIndex(SqliteConnection connection, string root, List<string> files,
+        IReadOnlyCollection<string> selectedFolders, IProgress<IndexProgress>? progress)
     {
         var current = files.ToDictionary(p => GetSourceId(root, p), p => p, StringComparer.OrdinalIgnoreCase);
+        var totalBytes = Math.Max(1L, files.Sum(path => new FileInfo(path).Length));
+        long completedBytes = 0;
         var saved = new Dictionary<string, (long Size, long Ticks)>(StringComparer.OrdinalIgnoreCase);
         using (var readState = connection.CreateCommand())
         {
@@ -576,13 +649,27 @@ CREATE VIRTUAL TABLE IF NOT EXISTS search_index USING
             var info = new FileInfo(pair.Value);
             var marker = (info.Length, info.LastWriteTimeUtc.Ticks);
             if (saved.TryGetValue(pair.Key, out var old) && old == marker)
+            {
+                completedBytes += marker.Length;
+                ReportIndexProgress(progress, completedBytes, totalBytes, "Проверено: " + sourceName);
                 continue;
+            }
 
             using var transaction = connection.BeginTransaction();
             try
             {
                 DeleteSource(connection, transaction, pair.Key);
-                foreach (var fields in ParseFile(pair.Value))
+                long lastReportedPosition = 0;
+                foreach (var fields in ParseFile(pair.Value, position =>
+                {
+                    var safePosition = Math.Clamp(position, 0, marker.Length);
+                    if (safePosition - lastReportedPosition < 512 * 1024 &&
+                        safePosition < marker.Length)
+                        return;
+                    lastReportedPosition = safePosition;
+                    ReportIndexProgress(progress, completedBytes + safePosition, totalBytes,
+                        "Индексирую: " + sourceName);
+                }))
                 {
                     var title = MakeTitle(fields);
                     var body = string.Join(" ", new[] { Path.GetFileNameWithoutExtension(pair.Value) }
@@ -615,6 +702,8 @@ CREATE VIRTUAL TABLE IF NOT EXISTS search_index USING
                 state.Parameters.AddWithValue("$ticks", marker.Ticks);
                 state.ExecuteNonQuery();
                 transaction.Commit();
+                completedBytes += marker.Length;
+                ReportIndexProgress(progress, completedBytes, totalBytes, "Готово: " + sourceName);
             }
             catch
             {
@@ -622,6 +711,13 @@ CREATE VIRTUAL TABLE IF NOT EXISTS search_index USING
                 throw;
             }
         }
+    }
+
+    private static void ReportIndexProgress(IProgress<IndexProgress>? progress, long completedBytes,
+        long totalBytes, string message)
+    {
+        var percent = Math.Clamp(completedBytes / (double)Math.Max(1L, totalBytes) * 100.0, 0.0, 99.0);
+        progress?.Report(new IndexProgress(percent, message));
     }
 
     private static void DeleteSource(SqliteConnection connection, SqliteTransaction transaction, string source)
@@ -645,29 +741,30 @@ CREATE VIRTUAL TABLE IF NOT EXISTS search_index USING
         state.ExecuteNonQuery();
     }
 
-    private static IEnumerable<Dictionary<string, string>> ParseFile(string path)
+    private static IEnumerable<Dictionary<string, string>> ParseFile(string path, Action<long>? reportProgress = null)
     {
         var extension = Path.GetExtension(path).ToLowerInvariant();
         if (extension is ".xls" or ".xlsx")
         {
-            foreach (var row in ParseWorkbook(path))
+            foreach (var row in ParseWorkbook(path, reportProgress))
                 yield return row;
             yield break;
         }
         if (extension == ".csv")
         {
-            foreach (var row in ParseDelimitedText(path))
+            foreach (var row in ParseDelimitedText(path, reportProgress))
                 yield return row;
             yield break;
         }
-        foreach (var row in ParseTextFile(path))
+        foreach (var row in ParseTextFile(path, reportProgress))
             yield return row;
     }
 
-    private static IEnumerable<Dictionary<string, string>> ParseWorkbook(string path)
+    private static IEnumerable<Dictionary<string, string>> ParseWorkbook(string path, Action<long>? reportProgress)
     {
         using var stream = File.OpenRead(path);
         using var workbook = ExcelReaderFactory.CreateReader(stream);
+        long rowCount = 0;
         do
         {
             if (!workbook.Read())
@@ -678,6 +775,8 @@ CREATE VIRTUAL TABLE IF NOT EXISTS search_index USING
 
             while (workbook.Read())
             {
+                if ((++rowCount & 1023) == 0)
+                    reportProgress?.Invoke(stream.Position);
                 var fields = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
                 for (var i = 0; i < Math.Min(headers.Length, workbook.FieldCount); i++)
                 {
@@ -691,15 +790,17 @@ CREATE VIRTUAL TABLE IF NOT EXISTS search_index USING
                     yield return fields;
             }
         } while (workbook.NextResult());
+        reportProgress?.Invoke(stream.Position);
     }
 
-    private static IEnumerable<Dictionary<string, string>> ParseDelimitedText(string path)
+    private static IEnumerable<Dictionary<string, string>> ParseDelimitedText(string path, Action<long>? reportProgress)
     {
         using var sniff = OpenText(path);
         var firstLine = sniff.ReadLine() ?? "";
         var delimiters = new[] { ',', ';', Convert.ToChar(9), '|' };
         var delimiter = delimiters.OrderByDescending(d => firstLine.Count(c => c == d)).First();
-        using var parser = new TextFieldParser(OpenText(path))
+        using var textReader = OpenText(path);
+        using var parser = new TextFieldParser(textReader)
         {
             TextFieldType = FieldType.Delimited,
             HasFieldsEnclosedInQuotes = true
@@ -709,8 +810,11 @@ CREATE VIRTUAL TABLE IF NOT EXISTS search_index USING
         if (headers is null || headers.Length < 2)
             yield break;
         string[]? values;
+        long rowCount = 0;
         while (!parser.EndOfData && (values = parser.ReadFields()) is not null)
         {
+            if ((++rowCount & 511) == 0)
+                reportProgress?.Invoke(textReader.BaseStream.Position);
             var fields = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             for (var i = 0; i < Math.Min(headers.Length, values.Length); i++)
             {
@@ -722,11 +826,14 @@ CREATE VIRTUAL TABLE IF NOT EXISTS search_index USING
             if (fields.Count > 0)
                 yield return fields;
         }
+        reportProgress?.Invoke(textReader.BaseStream.Position);
     }
 
-    private static IEnumerable<Dictionary<string, string>> ParseTextFile(string path)
+    private static IEnumerable<Dictionary<string, string>> ParseTextFile(string path, Action<long>? reportProgress)
     {
         using var reader = OpenText(path);
+        long lineCount = 0;
+        reportProgress?.Invoke(reader.BaseStream.Position);
         string? firstLine;
         do { firstLine = reader.ReadLine(); } while (firstLine is not null && string.IsNullOrWhiteSpace(firstLine));
         if (firstLine is null)
@@ -743,6 +850,8 @@ CREATE VIRTUAL TABLE IF NOT EXISTS search_index USING
             var lines = isHeader ? ReadRemainder(reader) : Prepend(firstLine, reader);
             foreach (var line in lines)
             {
+                if ((++lineCount & 1023) == 0)
+                    reportProgress?.Invoke(reader.BaseStream.Position);
                 if (string.IsNullOrWhiteSpace(line))
                     continue;
                 var parts = SplitPipe(line);
@@ -764,6 +873,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS search_index USING
             }
             if (current.Count > 0)
                 yield return current;
+            reportProgress?.Invoke(reader.BaseStream.Position);
             yield break;
         }
 
@@ -772,6 +882,8 @@ CREATE VIRTUAL TABLE IF NOT EXISTS search_index USING
             yield break;
         foreach (var line in ReadRemainder(reader))
         {
+            if ((++lineCount & 1023) == 0)
+                reportProgress?.Invoke(reader.BaseStream.Position);
             if (string.IsNullOrWhiteSpace(line))
                 continue;
             var values = SplitPipe(line);
@@ -782,6 +894,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS search_index USING
             if (fields.Count > 0)
                 yield return fields;
         }
+        reportProgress?.Invoke(reader.BaseStream.Position);
     }
 
     private static IEnumerable<string> ReadRemainder(StreamReader reader)
