@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#101821">
+<title>Cronos Desk — тест поиска</title>
+<style>
+:root{color-scheme:dark;--bg:#101821;--panel:#17222d;--panel2:#1c2935;--line:#293744;--ink:#eef4f7;--muted:#92a1ad;--accent:#78d5b3;--blue:#8ab8ff;--amber:#f4ca79;--shadow:0 18px 45px #0003;font-family:Inter,Segoe UI,Arial,sans-serif}
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 75% -12%,#273a4c 0,transparent 34%),var(--bg);color:var(--ink);min-height:100vh}button,input{font:inherit}button{cursor:pointer}
+header{height:72px;border-bottom:1px solid var(--line);display:flex;align-items:center;justify-content:space-between;padding:0 clamp(16px,4vw,56px);background:#101821dd;position:sticky;top:0;backdrop-filter:blur(15px);z-index:3}
+.brand{display:flex;align-items:center;gap:12px;font-size:16px;font-weight:750;letter-spacing:-.02em}.mark{width:36px;height:36px;border-radius:12px;background:linear-gradient(145deg,#82e1bd,#49ac91);color:#092018;display:grid;place-items:center;font-size:18px;font-weight:900}.brand small{display:block;font-size:10px;color:var(--muted);font-weight:500;letter-spacing:.08em;text-transform:uppercase;margin-top:3px}
+.header-right{display:flex;align-items:center;gap:12px}.badge{border:1px solid #685638;background:#382f21;color:var(--amber);border-radius:99px;padding:7px 11px;font-size:11px;font-weight:700;letter-spacing:.04em}.local{font-size:12px;color:var(--muted);display:flex;align-items:center;gap:8px}.lamp{width:8px;height:8px;border-radius:50%;background:var(--accent);box-shadow:0 0 12px #78d5b388}
+main{max-width:1120px;margin:auto;padding:58px 24px 45px}.kicker{color:var(--accent);text-transform:uppercase;font-size:11px;font-weight:800;letter-spacing:.15em}.headline{font-size:clamp(29px,5vw,46px);line-height:1.08;letter-spacing:-.045em;margin:12px 0 12px;max-width:760px}.lead{color:#aab7c1;font-size:14px;line-height:1.65;max-width:700px;margin:0}
+.search-card{margin-top:30px;background:linear-gradient(160deg,#1b2935,#17222d);border:1px solid #31404c;border-radius:20px;padding:18px;box-shadow:var(--shadow)}
+.search-row{display:flex;align-items:center;gap:12px;background:#111a22;border:1px solid #33424e;border-radius:13px;padding:7px 8px 7px 15px}.search-icon{color:#91a2ae;font-size:19px}.search-row input{flex:1;min-width:0;background:none;border:0;outline:0;color:var(--ink);font-size:15px;padding:11px 0}.search-row input::placeholder{color:#798894}.clear{border:0;color:#9baab5;background:none;font-size:12px;padding:9px}.search-button,.open-button{border:0;border-radius:10px;background:var(--accent);color:#0d211a;font-size:13px;font-weight:800;padding:12px 18px}.search-button:hover,.open-button:hover{filter:brightness(1.07)}
+.search-bottom{display:flex;justify-content:space-between;gap:12px;align-items:center;margin:13px 2px 0;font-size:11px;color:var(--muted)}.scope{display:flex;gap:7px;flex-wrap:wrap}.scope span{border:1px solid #344450;background:#202d38;border-radius:99px;padding:6px 9px;color:#b8c4cc}
+.file-panel{margin-top:13px;padding:13px 14px;border:1px dashed #53616c;border-radius:12px;display:flex;align-items:center;gap:13px;flex-wrap:wrap}.file-panel p{margin:0;color:#aab7c1;font-size:12px;line-height:1.5;flex:1;min-width:230px}.file-panel strong{color:var(--ink)}.open-button{background:#263742;color:var(--ink);border:1px solid #52616b;padding:10px 13px;font-size:12px}.selected-files{width:100%;color:var(--amber);font-size:11px}
+.notice{margin-top:14px;background:#2a281e;border:1px solid #504631;border-radius:11px;padding:12px 14px;color:#e5d5ad;font-size:11px;line-height:1.55}
+.results-head{display:flex;justify-content:space-between;align-items:end;gap:12px;margin:33px 2px 13px}.results-head h2{font-size:16px;margin:0;letter-spacing:-.02em}.results-head span{font-size:11px;color:var(--muted)}.result-list{display:grid;gap:10px}.card{border:1px solid var(--line);background:#17222d;border-radius:15px;padding:17px;transition:.15s}.card:hover{border-color:#4d675f;background:#1a2832}.card-top{display:flex;align-items:start;gap:12px}.avatar{width:38px;height:38px;border-radius:12px;display:grid;place-items:center;background:#244238;color:var(--accent);font-weight:800;font-size:12px;flex:none}.card-title{font-size:14px;font-weight:750;line-height:1.4}.card-sub{font-size:11px;color:var(--muted);margin-top:4px}.tag{margin-left:auto;border:1px solid #35444f;border-radius:99px;padding:6px 9px;font-size:10px;color:#b5c1c9;white-space:nowrap}.fields{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin:15px 0 0;padding-top:13px;border-top:1px solid #293640}.field-label{color:#82929e;font-size:9px;text-transform:uppercase;letter-spacing:.08em;margin-bottom:5px}.field-value{font-size:11px;color:#e0e8ed;overflow-wrap:anywhere}.open-record{margin-top:14px;background:none;border:0;color:var(--accent);font-weight:700;font-size:11px;padding:0}.empty{padding:34px;border:1px dashed #35434f;border-radius:15px;text-align:center;color:var(--muted);font-size:12px;line-height:1.7}
+footer{max-width:1120px;padding:0 24px 24px;margin:auto;color:#64737f;font-size:10px;display:flex;justify-content:space-between}
+dialog{background:#18242f;color:var(--ink);border:1px solid #3b4b57;border-radius:18px;width:min(620px,calc(100% - 28px));padding:0;box-shadow:0 28px 90px #0009}dialog::backdrop{background:#071018bb;backdrop-filter:blur(4px)}.modal-head{display:flex;justify-content:space-between;align-items:start;padding:20px 21px;border-bottom:1px solid var(--line)}.modal-head h3{margin:0;font-size:16px}.modal-head p{margin:6px 0 0;font-size:11px;color:var(--muted)}.x{border:1px solid #3e4b55;background:#202e38;color:#c2ccd2;border-radius:8px;width:30px;height:30px}.modal-body{padding:20px 21px}.detail-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:17px}.detail-item{border-bottom:1px solid #293640;padding-bottom:10px}
+@media(max-width:650px){header{height:62px;padding:0 15px}.local{display:none}main{padding:38px 15px 34px}.search-row{flex-wrap:wrap;padding:8px 10px}.search-row input{flex-basis:calc(100% - 38px);padding:8px 0}.search-button{width:100%}.clear{margin-left:auto}.search-bottom{align-items:start;flex-direction:column}.fields{grid-template-columns:repeat(2,minmax(0,1fr))}.tag{font-size:9px;padding:5px 7px}.file-panel p{min-width:100%}.results-head{align-items:start;flex-direction:column}footer{padding:0 15px 18px;gap:10px;flex-direction:column}}
+</style>
+</head>
+<body>
+<header>
+  <div class="brand"><div class="mark">C</div><div>Cronos Desk<small>локальный просмотр · тест</small></div></div>
+  <div class="header-right"><div class="local"><i class="lamp"></i>Работа на этом устройстве</div><span class="badge">ДЕМО</span></div>
+</header>
+<main>
+  <div class="kicker">Прототип интерфейса</div>
+  <h1 class="headline">Один поиск по базе командировок</h1>
+  <p class="lead">Проверь, удобно ли искать по разным полям и открывать найденную запись. В этой версии показаны только вымышленные данные — реальные файлы Cronos пока не импортируются.</p>
+  <section class="search-card">
+    <form id="searchForm">
+      <div class="search-row"><span class="search-icon" aria-hidden="true">⌕</span><input id="query" autocomplete="off" placeholder="ФИО, пункт назначения, цель, номер документа…" aria-label="Поиск по тестовой базе"><button class="clear" type="button" id="clearBtn">Очистить</button><button class="search-button" type="submit">Найти</button></div>
+    </form>
+    <div class="search-bottom"><span>Ищет одновременно по всем полям записей</span><div class="scope"><span>Командировки</span><span>Сотрудники</span><span>Документы</span></div></div>
+    <div class="file-panel"><p><strong>Проверка файла Cronos</strong><br>Выбери файлы .dat или .tad — приложение покажет имена и подтвердит, что тестовые файлы видны. Декодирование базы ещё не подключено.</p><button class="open-button" type="button" id="chooseBtn">Выбрать файлы</button><input id="files" type="file" multiple accept=".dat,.tad" hidden><div id="selectedFiles" class="selected-files"></div></div>
+    <div class="notice">Важно: выбор файлов в этой демо-странице не загружает их никуда и не читает содержимое. Парсер Cronos добавим после проверки формата CroBank/CroIndex.</div>
+  </section>
+  <div class="results-head"><h2>Тестовые записи</h2><span id="count">4 записи · данные вымышлены</span></div>
+  <section class="result-list" id="results"></section>
+</main>
+<footer><span>Cronos Desk · тестовый макет</span><span>Без сервера и внешних запросов</span></footer>
+<dialog id="recordDialog"><div class="modal-head"><div><h3 id="modalTitle"></h3><p id="modalSub"></p></div><button class="x" id="closeDialog" aria-label="Закрыть">×</button></div><div class="modal-body"><div class="detail-grid" id="detailGrid"></div></div></dialog>
+<script>
+const records=[
+ {id:"TEST-TR-001",name:"Иванов Алексей Сергеевич",department:"Отдел снабжения",destination:"Львов",purpose:"Рабочая встреча с поставщиком",from:"12.04.2026",to:"15.04.2026",document:"Приказ ТЕСТ-104",transport:"Поезд",status:"Завершена"},
+ {id:"TEST-TR-002",name:"Петрова Марина Олеговна",department:"Финансовый отдел",destination:"Киев",purpose:"Участие в учебном семинаре",from:"03.06.2026",to:"05.06.2026",document:"Приказ ТЕСТ-218",transport:"Автомобиль",status:"Завершена"},
+ {id:"TEST-TR-003",name:"Сидоренко Павел Андреевич",department:"ИТ-отдел",destination:"Днепр",purpose:"Обслуживание оборудования",from:"19.08.2026",to:"20.08.2026",document:"Приказ ТЕСТ-331",transport:"Поезд",status:"Завершена"},
+ {id:"TEST-TR-004",name:"Коваленко Елена Викторовна",department:"Юридический отдел",destination:"Одесса",purpose:"Рабочая консультация",from:"10.10.2026",to:"12.10.2026",document:"Приказ ТЕСТ-407",transport:"Автобус",status:"Запланирована"}
+];
+const fields=[["Сотрудник","name"],["Подразделение","department"],["Направление","destination"],["Цель","purpose"],["С","from"],["По","to"],["Документ","document"],["Статус","status"]];
+const results=document.getElementById("results");
+function esc(value){return String(value??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))}
+function initials(name){return name.split(/\s+/).slice(0,2).map(x=>x[0]).join("").toUpperCase()}
+function render(){
+ const q=document.getElementById("query").value.trim().toLocaleLowerCase("ru");
+ const found=records.filter(r=>!q||Object.values(r).some(v=>String(v).toLocaleLowerCase("ru").includes(q)));
+ document.getElementById("count").textContent=found.length+" записей · вымышленные данные";
+ if(!found.length){results.innerHTML='<div class="empty">Совпадений нет. Попробуй другой запрос.</div>';return}
+ results.innerHTML=found.map(r=>'<article class="card"><div class="card-top"><div class="avatar">'+esc(initials(r.name))+'</div><div><div class="card-title">'+esc(r.name)+'</div><div class="card-sub">'+esc(r.department)+' · '+esc(r.id)+'</div></div><span class="tag">Командировка</span></div><div class="fields"><div><div class="field-label">Направление</div><div class="field-value">'+esc(r.destination)+'</div></div><div><div class="field-label">Период</div><div class="field-value">'+esc(r.from)+' — '+esc(r.to)+'</div></div><div><div class="field-label">Цель</div><div class="field-value">'+esc(r.purpose)+'</div></div><div><div class="field-label">Документ</div><div class="field-value">'+esc(r.document)+'</div></div></div><button class="open-record" data-id="'+esc(r.id)+'">Открыть запись →</button></article>').join("");
+ results.querySelectorAll("[data-id]").forEach(btn=>btn.addEventListener("click",()=>openRecord(btn.dataset.id)));
+}
+function openRecord(id){
+ const r=records.find(x=>x.id===id);if(!r)return;
+ document.getElementById("modalTitle").textContent=r.name;
+ document.getElementById("modalSub").textContent="Тестовая запись · "+r.id;
+ document.getElementById("detailGrid").innerHTML=fields.map(([label,key])=>'<div class="detail-item"><div class="field-label">'+esc(label)+'</div><div class="field-value">'+esc(r[key])+'</div></div>').join("");
+ document.getElementById("recordDialog").showModal();
+}
+document.getElementById("searchForm").addEventListener("submit",e=>{e.preventDefault();render()});
+document.getElementById("query").addEventListener("input",render);
+document.getElementById("clearBtn").addEventListener("click",()=>{document.getElementById("query").value="";render();document.getElementById("query").focus()});
+document.getElementById("closeDialog").addEventListener("click",()=>document.getElementById("recordDialog").close());
+document.getElementById("recordDialog").addEventListener("click",e=>{if(e.target.id==="recordDialog")e.target.close()});
+document.getElementById("chooseBtn").addEventListener("click",()=>document.getElementById("files").click());
+document.getElementById("files").addEventListener("change",e=>{const list=Array.from(e.target.files||[]);document.getElementById("selectedFiles").textContent=list.length?("Выбрано локально: "+list.map(f=>f.name).join(", ")):""});
+render();
+</script>
+</body>
+</html>
