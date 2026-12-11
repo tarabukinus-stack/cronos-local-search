@@ -129,8 +129,8 @@
                              VerticalContentAlignment="Center" Background="White"
                              ToolTip="Введите имя, номер, адрес или другой признак"
                              KeyDown="Query_KeyDown"/>
-                    <Button Grid.Column="1" Content="Искать" Style="{StaticResource PrimaryButton}" Margin="10,0,0,0" Click="Search_Click"/>
-                    <Button Grid.Column="2" Content="Сбросить" Style="{StaticResource SecondaryButton}" Margin="8,0,0,0" Click="Clear_Click"/>
+                    <Button x:Name="SearchButton" Grid.Column="1" Content="Искать" Style="{StaticResource PrimaryButton}" Margin="10,0,0,0" Click="Search_Click"/>
+                    <Button x:Name="ClearButton" Grid.Column="2" Content="Сбросить" Style="{StaticResource SecondaryButton}" Margin="8,0,0,0" Click="Clear_Click"/>
                 </Grid>
             </Border>
             <Border Grid.Row="3" Background="White" CornerRadius="16" BorderBrush="#E8EBF1" BorderThickness="1" Padding="4">
