@@ -1,0 +1,56 @@
+name: Build Cronos Desk for Windows
+
+on:
+  push:
+    branches: [desktop-app]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout application
+        uses: actions/checkout@v4
+
+      - name: Checkout Cronos parser
+        uses: actions/checkout@v4
+        with:
+          repository: alephdata/cronodump
+          ref: 2707855019eceb591c3530ec30639d63e24213a2
+          path: desktop-app/vendor/cronodump
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Package local Cronos converter
+        run: |
+          python -m pip install --upgrade pip pyinstaller
+          python -m PyInstaller --clean --noconfirm --onefile --name croconvert --paths desktop-app/vendor/cronodump --distpath desktop-app/tools/dist --workpath desktop-app/tools/build desktop-app/tools/croconvert_launcher.py
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: desktop-app/package.json
+
+      - name: Install app dependencies
+        working-directory: desktop-app
+        run: npm install --no-audit --no-fund
+
+      - name: Build portable Windows app
+        working-directory: desktop-app
+        run: npm run dist:win
+
+      - name: Upload portable app
+        uses: actions/upload-artifact@v4
+        with:
+          name: CronosDesk-Windows-x64
+          path: desktop-app/release/*.exe
+          if-no-files-found: error
+          retention-days: 30
