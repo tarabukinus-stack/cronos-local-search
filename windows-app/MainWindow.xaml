@@ -85,7 +85,7 @@
                             </ItemsControl.ItemTemplate>
                         </ItemsControl>
                     </ScrollViewer>
-                    <Button Content="Подключить выгрузки…" Style="{StaticResource PrimaryButton}" HorizontalAlignment="Stretch" Margin="0,14,0,0" Padding="12,10" FontSize="12" Click="ConnectExport_Click"/>
+                    <Button Content="Подключить папки банков…" Style="{StaticResource PrimaryButton}" HorizontalAlignment="Stretch" Margin="0,14,0,0" Padding="12,10" FontSize="12" Click="ConnectExport_Click"/>
                     <Button Content="Обновить список" Style="{StaticResource SecondaryButton}" HorizontalAlignment="Stretch" Margin="0,8,0,0" Click="Refresh_Click"/>
                 </StackPanel>
                 <Border DockPanel.Dock="Bottom" Background="#202B40" CornerRadius="12" Margin="18,10,18,20" Padding="13">
@@ -116,7 +116,7 @@
             </Grid>
             <StackPanel Grid.Row="1" Margin="0,0,0,22">
                 <TextBlock Text="Единый поиск" FontSize="31" FontWeight="Bold" Foreground="#172033"/>
-                <TextBlock Text="Ищите совпадения сразу в подключённых источниках Cronos." FontSize="14" Foreground="#758195" Margin="0,7,0,0"/>
+                <TextBlock Text="Ищите совпадения в выбранных папках банков Cronos." FontSize="14" Foreground="#758195" Margin="0,7,0,0"/>
             </StackPanel>
             <Border Grid.Row="2" Background="White" CornerRadius="16" Padding="16" Margin="0,0,0,22" BorderBrush="#E8EBF1" BorderThickness="1">
                 <Grid>
@@ -150,7 +150,7 @@
                 </DataGrid>
             </Border>
             <Grid Grid.Row="4" Margin="2,14,2,0">
-                <TextBlock x:Name="FooterStatus" Text="Подключите X: и добавьте локальные текстовые выгрузки Cronos." Foreground="#758195" FontSize="12" VerticalAlignment="Center"/>
+                <TextBlock x:Name="FooterStatus" Text="Подключите X: и выберите папки банков Cronos." Foreground="#758195" FontSize="12" VerticalAlignment="Center"/>
                 <TextBlock x:Name="CountStatus" Text="" Foreground="#758195" FontSize="12" HorizontalAlignment="Right" VerticalAlignment="Center"/>
             </Grid>
         </Grid>
