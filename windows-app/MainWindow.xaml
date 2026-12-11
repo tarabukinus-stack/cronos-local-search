@@ -73,7 +73,7 @@
                     <TextBlock Text="Локальный глобальный поиск" Foreground="#AAB4C7" FontSize="12"/>
                 </StackPanel>
                 <StackPanel Margin="20,6,20,20">
-                    <TextBlock Text="ИСТОЧНИКИ" Foreground="#8F9BB0" FontSize="10" FontWeight="Bold" CharacterSpacing="100" Margin="2,10,0,12"/>
+                    <TextBlock Text="ИСТОЧНИКИ" Foreground="#8F9BB0" FontSize="10" FontWeight="Bold" Margin="2,10,0,12"/>
                     <ScrollViewer MaxHeight="430" VerticalScrollBarVisibility="Auto">
                         <ItemsControl x:Name="SourceList">
                             <ItemsControl.ItemTemplate>
@@ -89,7 +89,7 @@
                 </StackPanel>
                 <Border DockPanel.Dock="Bottom" Background="#202B40" CornerRadius="12" Margin="18,10,18,20" Padding="13">
                     <StackPanel>
-                        <TextBlock Text="ХРАНЕНИЕ" Foreground="#8F9BB0" FontSize="10" FontWeight="Bold" CharacterSpacing="90"/>
+                        <TextBlock Text="ХРАНЕНИЕ" Foreground="#8F9BB0" FontSize="10" FontWeight="Bold"/>
                         <TextBlock Text="Индекс и выгрузки остаются на диске X:" Foreground="#E5EAF2" FontSize="12" TextWrapping="Wrap" Margin="0,7,0,0"/>
                         <TextBlock Text="Связь только с этим компьютером" Foreground="#AAB4C7" FontSize="11" Margin="0,5,0,0"/>
                     </StackPanel>
@@ -105,7 +105,7 @@
                 <RowDefinition Height="Auto"/>
             </Grid.RowDefinitions>
             <Grid Grid.Row="0" Margin="0,0,0,30">
-                <TextBlock Text="ПОИСК ПО ВСЕМ ИСТОЧНИКАМ" Foreground="#7C8799" FontSize="11" FontWeight="Bold" CharacterSpacing="110" VerticalAlignment="Center"/>
+                <TextBlock Text="ПОИСК ПО ВСЕМ ИСТОЧНИКАМ" Foreground="#7C8799" FontSize="11" FontWeight="Bold" VerticalAlignment="Center"/>
                 <Border x:Name="DriveBadge" Background="#E8F6EF" CornerRadius="18" Padding="12,7" HorizontalAlignment="Right">
                     <StackPanel Orientation="Horizontal">
                         <Ellipse Width="8" Height="8" Fill="#1FA779" Margin="0,0,8,0" VerticalAlignment="Center"/>
