@@ -41,11 +41,29 @@ public partial class MainWindow : Window
 
             Directory.CreateDirectory(ExportDirectory);
             var paths = await Task.Run(() => ExportIndexer.ListSourceFolders(ExportDirectory));
+            var savedSelection = ExportIndexer.LoadSelectedFolders(ExportDirectory);
             Sources.Clear();
             foreach (var path in paths)
             {
                 var id = Path.GetFullPath(path).ToUpperInvariant();
-                Sources.Add(new SourceOption(id, ExportIndexer.GetFolderDisplayName(ExportDirectory, path)));
+                var source = new SourceOption(
+                    id,
+                    ExportIndexer.GetFolderDisplayName(ExportDirectory, path),
+                    savedSelection is null || savedSelection.Contains(id));
+                source.SelectionChanged += (_, _) =>
+                {
+                    try
+                    {
+                        ExportIndexer.SaveSelectedFolders(
+                            ExportDirectory,
+                            Sources.Where(item => item.IsSelected).Select(item => item.Id));
+                    }
+                    catch (Exception ex)
+                    {
+                        FooterStatus.Text = "Не удалось сохранить выбранные папки: " + ex.Message;
+                    }
+                };
+                Sources.Add(source);
             }
 
             DriveStatus.Text = "Диск X: подключён";
@@ -186,14 +204,29 @@ public partial class MainWindow : Window
 
 public sealed class SourceOption
 {
+    private bool _isSelected;
+
     public string Id { get; }
     public string Name { get; }
-    public bool IsSelected { get; set; } = true;
+    public event EventHandler? SelectionChanged;
 
-    public SourceOption(string id, string name)
+    public bool IsSelected
+    {
+        get => _isSelected;
+        set
+        {
+            if (_isSelected == value)
+                return;
+            _isSelected = value;
+            SelectionChanged?.Invoke(this, EventArgs.Empty);
+        }
+    }
+
+    public SourceOption(string id, string name, bool isSelected)
     {
         Id = id;
         Name = name;
+        _isSelected = isSelected;
     }
 }
 
@@ -307,6 +340,41 @@ internal static class ExportIndexer
 
     public static string GetSourceId(string root, string path) =>
         Path.GetFullPath(path).ToUpperInvariant();
+
+    public static HashSet<string>? LoadSelectedFolders(string root)
+    {
+        var path = Path.Combine(root, ".selected-source-folders.json");
+        if (!File.Exists(path))
+            return null;
+        try
+        {
+            var selected = JsonSerializer.Deserialize<List<string>>(File.ReadAllText(path));
+            return selected is null
+                ? new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+                : new HashSet<string>(selected.Select(p => Path.GetFullPath(p).ToUpperInvariant()),
+                    StringComparer.OrdinalIgnoreCase);
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+        catch (IOException)
+        {
+            return null;
+        }
+    }
+
+    public static void SaveSelectedFolders(string root, IEnumerable<string> selected)
+    {
+        var path = Path.Combine(root, ".selected-source-folders.json");
+        var values = selected
+            .Where(Directory.Exists)
+            .Select(p => Path.GetFullPath(p).ToUpperInvariant())
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .OrderBy(p => p, StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+        File.WriteAllText(path, JsonSerializer.Serialize(values, JsonOptions), new UTF8Encoding(false));
+    }
 
     public static void AddConnectedFolders(string root, IEnumerable<string> paths)
     {
