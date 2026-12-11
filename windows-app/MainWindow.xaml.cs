@@ -184,7 +184,13 @@ public partial class MainWindow : Window
         });
         try
         {
-            var outcome = await Task.Run(() => ExportIndexer.Search(ExportDirectory, query, selected, searchProgress));
+            var outcome = await Task.Run(() => ExportIndexer.Search(ExportDirectory, query, selected, (SearchModeBox.SelectedIndex switch
+            {
+                1 => SearchMode.Name,
+                2 => SearchMode.Phone,
+                3 => SearchMode.Identifier,
+                _ => SearchMode.All
+            }), searchProgress));
             Results.Clear();
             foreach (var result in outcome.Results)
                 Results.Add(result);
@@ -262,6 +268,14 @@ public sealed class SearchOutcome
 }
 
 public sealed record IndexProgress(double Percent, string Message);
+
+public enum SearchMode
+{
+    All,
+    Name,
+    Phone,
+    Identifier
+}
 
 internal static class ExportIndexer
 {
@@ -538,7 +552,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS search_index USING
     }
 
     public static SearchOutcome Search(string root, string text, IReadOnlyCollection<string> selectedSources,
-        IProgress<IndexProgress>? progress = null)
+        SearchMode mode = SearchMode.All, IProgress<IndexProgress>? progress = null)
     {
         Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
         var folders = selectedSources
@@ -587,28 +601,104 @@ CREATE VIRTUAL TABLE IF NOT EXISTS search_index USING
         filters.Add("records.source_id IN (" + string.Join(",", sourceParams) + ")");
         var where = string.Join(" AND ", filters);
 
-        command.CommandText = "SELECT COUNT(*) FROM search_index JOIN records ON records.id = search_index.rowid WHERE " + where;
-        var total = Convert.ToInt64(command.ExecuteScalar());
-
         command.CommandText = "SELECT records.title, records.source_name, records.fields_json " +
                               "FROM search_index JOIN records ON records.id = search_index.rowid " +
-                              "WHERE " + where + " ORDER BY rank LIMIT 200";
+                              "WHERE " + where + " ORDER BY rank";
         using var reader = command.ExecuteReader();
         var results = new List<SearchResult>();
+        long total = 0;
         while (reader.Read())
         {
             var fields = JsonSerializer.Deserialize<Dictionary<string, string>>(reader.GetString(2)) ??
                          new Dictionary<string, string>();
-            results.Add(new SearchResult
+            var matchedFields = FilterMatchedFields(fields, words, mode);
+            if (matchedFields.Count == 0)
+                continue;
+
+            total++;
+            if (results.Count < 200)
             {
-                Title = reader.GetString(0),
-                Source = reader.GetString(1),
-                FieldCount = fields.Count,
-                FieldsText = string.Join(Environment.NewLine, fields.Select(kv => kv.Key + ": " + kv.Value))
-            });
+                results.Add(new SearchResult
+                {
+                    Title = reader.GetString(0),
+                    Source = reader.GetString(1),
+                    FieldCount = matchedFields.Count,
+                    FieldsText = string.Join(Environment.NewLine, matchedFields.Select(kv => kv.Key + ": " + kv.Value))
+                });
+            }
         }
         progress?.Report(new IndexProgress(100, "Поиск завершён"));
         return new SearchOutcome { Total = total, Results = results };
+    }
+
+    private static Dictionary<string, string> FilterMatchedFields(
+        Dictionary<string, string> fields, string[] words, SearchMode mode)
+    {
+        bool IsNameField(string key)
+        {
+            var k = key.ToLowerInvariant();
+            return k.Contains("surname") || k.Contains("lastname") || k.Contains("middlename") ||
+                   k.Contains("firstname") || k.Contains("fio") || k.Contains("прізв") ||
+                   k.Contains("фамил") || k.Contains("фаміл") || k.Contains("имя") ||
+                   k.Contains("ім") || k.Contains("отчеств") || k.Contains("по батьков");
+        }
+
+        bool IsPhoneField(string key)
+        {
+            var k = key.ToLowerInvariant();
+            return k.Contains("phone") || k.Contains("телефон") || k.Contains("mobile") ||
+                   k.Contains("мобіл") || k == "tel" || k.Contains("номер телефона");
+        }
+
+        bool IsIdentifierField(string key)
+        {
+            var k = key.ToLowerInvariant();
+            return k == "id" || k.EndsWith("id") || k.Contains("inn") || k.Contains("ipn") ||
+                   k.Contains("іпн") || k.Contains("инн") || k.Contains("рнокпп") ||
+                   k.Contains("ідентиф") || k.Contains("идентиф") || k.Contains("код");
+        }
+
+        var candidates = fields.Where(pair => mode switch
+        {
+            SearchMode.Name => IsNameField(pair.Key),
+            SearchMode.Phone => IsPhoneField(pair.Key),
+            SearchMode.Identifier => IsIdentifierField(pair.Key),
+            _ => true
+        }).ToArray();
+
+        if (candidates.Length == 0)
+            return new Dictionary<string, string>();
+
+        static string Normalize(string value) =>
+            value.ToLowerInvariant().Replace('ё', 'е');
+
+        if (mode == SearchMode.Phone)
+        {
+            var queryDigits = string.Concat(words).Where(char.IsDigit).ToArray();
+            if (queryDigits.Length == 0)
+                return new Dictionary<string, string>();
+            var query = new string(queryDigits);
+            return candidates.Where(pair =>
+            {
+                var valueDigits = new string(pair.Value.Where(char.IsDigit).ToArray());
+                return valueDigits.Contains(query, StringComparison.Ordinal);
+            }).ToDictionary(pair => pair.Key, pair => pair.Value);
+        }
+
+        if (mode == SearchMode.Name)
+        {
+            var combined = Normalize(string.Join(" ", candidates.Select(pair => pair.Value)));
+            if (!words.All(word => combined.Contains(Normalize(word), StringComparison.Ordinal)))
+                return new Dictionary<string, string>();
+            return candidates.Where(pair => words.Any(word =>
+                    Normalize(pair.Value).Contains(Normalize(word), StringComparison.Ordinal)))
+                .ToDictionary(pair => pair.Key, pair => pair.Value);
+        }
+
+        var matching = candidates.Where(pair => words.All(word =>
+                Normalize(pair.Value).Contains(Normalize(word), StringComparison.Ordinal)))
+            .ToDictionary(pair => pair.Key, pair => pair.Value);
+        return matching;
     }
 
     private static void RefreshIndex(SqliteConnection connection, string root, List<string> files,

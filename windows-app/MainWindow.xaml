@@ -160,17 +160,31 @@
             </StackPanel>
             <Border Grid.Row="2" Background="White" CornerRadius="16" Padding="16" Margin="0,0,0,22" BorderBrush="#E8EBF1" BorderThickness="1">
                 <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                    </Grid.RowDefinitions>
+                    <Grid.RowDefinitions>
+                    </Grid.RowDefinitions>
                     <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="190"/>
                         <ColumnDefinition Width="*"/>
                         <ColumnDefinition Width="Auto"/>
                         <ColumnDefinition Width="Auto"/>
                     </Grid.ColumnDefinitions>
-                    <TextBox x:Name="QueryBox" Grid.Column="0" BorderThickness="0" FontSize="15" Padding="10,12"
+                    <ComboBox x:Name="SearchModeBox" Grid.Column="0" Margin="0,0,10,0" Padding="10,8" FontSize="13" VerticalContentAlignment="Center" SelectedIndex="0">
+                        <ComboBoxItem Content="Авто · все поля"/>
+                        <ComboBoxItem Content="ФИО"/>
+                        <ComboBoxItem Content="Телефон"/>
+                        <ComboBoxItem Content="ID / ИНН"/>
+                    </ComboBox>
+                    <TextBox x:Name="QueryBox" Grid.Column="1" Grid.Row="0" BorderThickness="0" FontSize="15" Padding="10,12"
                              VerticalContentAlignment="Center" Background="White"
                              ToolTip="Введите имя, номер, адрес или другой признак"
                              KeyDown="Query_KeyDown"/>
-                    <Button x:Name="SearchButton" Grid.Column="1" Content="Искать" Style="{StaticResource PrimaryButton}" Margin="10,0,0,0" Click="Search_Click"/>
-                    <Button x:Name="ClearButton" Grid.Column="2" Content="Сбросить" Style="{StaticResource SecondaryButton}" Margin="8,0,0,0" Click="Clear_Click"/>
+                    <Button x:Name="SearchButton" Grid.Column="2" Grid.Row="0" Content="Искать" Style="{StaticResource PrimaryButton}" Margin="10,0,0,0" Click="Search_Click"/>
+                    <Button x:Name="ClearButton" Grid.Column="3" Grid.Row="0" Content="Сбросить" Style="{StaticResource SecondaryButton}" Margin="8,0,0,0" Click="Clear_Click"/>
+                    <TextBlock Grid.Row="1" Grid.ColumnSpan="4" Text="Режим определяет, в каких полях искать. Авто ищет по всем полям." Foreground="#7C8799" FontSize="11" Margin="10,7,0,0"/>
                 </Grid>
             </Border>
             <Grid x:Name="ProgressPanel" Grid.Row="3" Visibility="Collapsed" Margin="2,0,2,16">
