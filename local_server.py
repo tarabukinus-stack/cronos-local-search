@@ -227,11 +227,15 @@ def search(payload: dict) -> dict:
     if not fts_query:
         return {"total": 0, "results": [], "truncated": False}
 
+    source_values = payload.get("sources")
     selected = [
         str(item)
-        for item in payload.get("sources", [])
+        for item in (source_values if isinstance(source_values, list) else [])
         if str(item).strip()
     ]
+    if isinstance(source_values, list) and not selected:
+        return {"total": 0, "results": [], "truncated": False}
+
     connection = open_index()
     try:
         refresh_index(connection)
