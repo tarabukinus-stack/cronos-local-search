@@ -95,10 +95,12 @@ form.addEventListener("submit",async e=>{
  document.getElementById("resultMeta").textContent="Идёт поиск…";
  try{
   const res=await fetch("/api/search",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({query,birth_date:document.getElementById("birthDate").value.trim(),region:document.getElementById("region").value.trim(),sources:selected})});
-  if(!res.ok) throw new Error("API unavailable");
-  const data=await res.json();render(data.results||[]);
-  document.getElementById("resultMeta").textContent=(data.total??(data.results||[]).length)+" результатов";
- }catch(err){document.getElementById("resultMeta").textContent="Локальный модуль не подключён";showToast("Запустите приложение локально — поиск не отправляется на GitHub.")}
+  const data=await res.json();
+  if(!res.ok||data.error) throw new Error(data.error||"Локальный модуль недоступен.");
+  render(data.results||[]);
+  const total=data.total??(data.results||[]).length;
+  document.getElementById("resultMeta").textContent=data.truncated?"Показаны первые "+(data.results||[]).length+" из "+total+" результатов":total+" результатов";
+ }catch(err){document.getElementById("resultMeta").textContent="Поиск недоступен";showToast(err.message==="Failed to fetch"?"Запустите start-local.bat и проверьте диск X:.":err.message)}
 });
 function renderSources(sources){
  const root=document.getElementById("sources");
