@@ -116,7 +116,7 @@
                     <Button Content="Обновить список" Style="{StaticResource SecondaryButton}" HorizontalAlignment="Stretch" Margin="0,8,0,12" Click="Refresh_Click"/>
                     <TextBlock Text="Включите переключатели для поиска в банках:" Foreground="#AAB4C7" FontSize="11" TextWrapping="Wrap" Margin="2,0,0,6"/>
                     <ScrollViewer MaxHeight="430" VerticalScrollBarVisibility="Auto">
-                        <ItemsControl x:Name="SourceList">
+                        <ItemsControl x:Name="SourceList" ItemsSource="{Binding Sources}">
                             <ItemsControl.ItemTemplate>
                                 <DataTemplate>
                                     <ToggleButton Style="{StaticResource SourceSwitch}"
