@@ -1,0 +1,49 @@
+{
+  "name": "cronos-desk",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Локальное приложение для просмотра баз Cronos и текстовых выгрузок",
+  "main": "main.cjs",
+  "scripts": {
+    "start": "electron .",
+    "dist:win": "electron-builder --win portable"
+  },
+  "devDependencies": {
+    "csv-parse": "7.0.3",
+    "electron": "45.7.0",
+    "electron-builder": "^26.0.12"
+  },
+  "build": {
+    "appId": "ua.tarabukinus.cronosdesk",
+    "productName": "Cronos Desk",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "main.cjs",
+      "preload.cjs",
+      "renderer/**/*",
+      "package.json",
+      "node_modules/**/*"
+    ],
+    "extraResources": [
+      {
+        "from": "tools/dist/croconvert.exe",
+        "to": "tools/croconvert.exe"
+      },
+      {
+        "from": "THIRD_PARTY_NOTICES.txt",
+        "to": "THIRD_PARTY_NOTICES.txt"
+      }
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "portable",
+          "arch": ["x64"]
+        }
+      ],
+      "artifactName": "CronosDesk-portable.exe"
+    }
+  }
+}
