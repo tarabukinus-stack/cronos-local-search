@@ -9,7 +9,6 @@
     "dist:win": "electron-builder --win portable"
   },
   "devDependencies": {
-    "csv-parse": "7.0.3",
     "electron": "45.7.0",
     "electron-builder": "^26.0.12"
   },
@@ -40,10 +39,15 @@
       "target": [
         {
           "target": "portable",
-          "arch": ["x64"]
+          "arch": [
+            "x64"
+          ]
         }
       ],
       "artifactName": "CronosDesk-portable.exe"
     }
+  },
+  "dependencies": {
+    "csv-parse": "7.0.3"
   }
 }
