@@ -37,14 +37,7 @@ footer{max-width:1260px;margin:0 auto;padding:0 28px 28px;color:#a0aaba;font-siz
 <div class="layout">
   <aside class="sidebar">
     <div class="sidehead">Источники поиска</div>
-    <div id="sources">
-      <label class="source"><input type="checkbox" value="source_1" checked><span>Источник 01</span><span class="count">—</span></label>
-      <label class="source"><input type="checkbox" value="source_2" checked><span>Источник 02</span><span class="count">—</span></label>
-      <label class="source"><input type="checkbox" value="source_3" checked><span>Источник 03</span><span class="count">—</span></label>
-      <label class="source"><input type="checkbox" value="source_4" checked><span>Источник 04</span><span class="count">—</span></label>
-      <label class="source"><input type="checkbox" value="source_5" checked><span>Источник 05</span><span class="count">—</span></label>
-      <label class="source"><input type="checkbox" value="source_6" checked><span>Источник 06</span><span class="count">—</span></label>
-    </div>
+    <div id="sources"><div class="filter-note">Источники появятся после запуска локального модуля.</div></div>
     <hr class="side-sep">
     <div class="sidehead">Словари</div>
     <div class="filter-note">Подключаются локально для расшифровки кодов и приведения вариантов написания к единому виду.</div>
@@ -67,11 +60,11 @@ footer{max-width:1260px;margin:0 auto;padding:0 28px 28px;color:#a0aaba;font-siz
           <span class="hint">Можно указать несколько признаков</span>
         </div>
       </form>
-      <div class="notice"><span class="notice-icon">●</span><span id="noticeText">Публичная демонстрационная страница. Для реального поиска запустите локальный модуль на компьютере с базами. Не загружайте сюда персональные данные.</span></div>
+      <div class="notice"><span class="notice-icon">●</span><span id="noticeText">Публичная страница не имеет доступа к диску X:. Для локального поиска запустите модуль на ноутбуке и откройте адрес localhost. Не загружайте сюда персональные данные.</span></div>
     </section>
     <div class="results-head"><div class="results-title">Результаты поиска</div><div class="results-meta" id="resultMeta">Ожидает запрос</div></div>
     <section class="result-list" id="results">
-      <div class="empty"><div><div class="empty-icon"><svg width="23" height="23" viewBox="0 0 24 24" fill="none"><circle cx="10.8" cy="10.8" r="6.8" stroke="currentColor" stroke-width="1.7"/><path d="m16 16 4 4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><path d="M8 11h5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></div><strong>Здесь появятся найденные карточки</strong><p>Каждая карточка будет показывать источник и найденные поля. Сейчас это только макет интерфейса.</p></div></div>
+      <div class="empty"><div><div class="empty-icon"><svg width="23" height="23" viewBox="0 0 24 24" fill="none"><circle cx="10.8" cy="10.8" r="6.8" stroke="currentColor" stroke-width="1.7"/><path d="m16 16 4 4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><path d="M8 11h5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></div><strong>Здесь появятся найденные карточки</strong><p>Карточки появятся после запуска локального модуля и подключения текстовых выгрузок Cronos.</p></div></div>
     </section>
   </main>
 </div>
@@ -107,8 +100,55 @@ form.addEventListener("submit",async e=>{
   document.getElementById("resultMeta").textContent=(data.total??(data.results||[]).length)+" результатов";
  }catch(err){document.getElementById("resultMeta").textContent="Локальный модуль не подключён";showToast("Запустите приложение локально — поиск не отправляется на GitHub.")}
 });
+function renderSources(sources){
+ const root=document.getElementById("sources");
+ root.replaceChildren();
+ if(!sources.length){
+  const message=document.createElement("div");
+  message.className="filter-note";
+  message.textContent="Текстовые выгрузки Cronos пока не найдены.";
+  root.append(message);
+  return;
+ }
+ for(const source of sources){
+  const label=document.createElement("label");
+  label.className="source";
+  const input=document.createElement("input");
+  input.type="checkbox";
+  input.value=source.id;
+  input.checked=true;
+  const name=document.createElement("span");
+  name.textContent=source.name;
+  const type=document.createElement("span");
+  type.className="count";
+  type.textContent="TXT";
+  label.append(input,name,type);
+  root.append(label);
+ }
+}
+function setStatus(data){
+ const status=document.getElementById("statusText");
+ const notice=document.getElementById("noticeText");
+ if(!data.drive_connected){
+  status.textContent="Подключите диск X:";
+  notice.textContent="Модуль работает только на ноутбуке и только при подключённом диске X:.";
+ }else if(data.ready){
+  status.textContent="Локальная база подключена";
+  notice.textContent="Поиск выполняется на этом ноутбуке. Выгрузки и запросы не отправляются в GitHub.";
+ }else{
+  status.textContent="Диск X: подключён";
+  notice.textContent="Создайте папку exports в каталоге базы Cronos и сохраните туда текстовые выгрузки.";
+ }
+}
 if(!isPages){
- fetch("/api/status").then(r=>r.ok?r.json():null).then(data=>{if(data?.ready){document.getElementById("statusText").textContent="Локальная база подключена";document.getElementById("noticeText").textContent="Поиск выполняется только в локальном модуле. Файлы и запросы не отправляются в облако.";}}).catch(()=>{});
+ document.getElementById("statusText").textContent="Проверка локального модуля…";
+ fetch("/api/status")
+  .then(r=>{if(!r.ok)throw new Error("API unavailable");return r.json();})
+  .then(data=>{renderSources(data.sources||[]);setStatus(data);})
+  .catch(()=>{
+   document.getElementById("statusText").textContent="Локальный модуль не запущен";
+   document.getElementById("noticeText").textContent="Запустите start-local.bat на ноутбуке и откройте http://127.0.0.1:8765.";
+  });
 }
 </script>
 </body>
