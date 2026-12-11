@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import sqlite3
 import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -125,55 +126,149 @@ def record_title(fields: dict[str, str]) -> str:
     return "Запись"
 
 
-def search(payload: dict) -> dict:
-    terms = []
-    for key in ("query", "birth_date", "region"):
-        value = str(payload.get(key, "") or "").strip()
-        if value:
-            terms.extend(normalized(value).split())
+def source_id(path: Path) -> str:
+    return str(path.relative_to(EXPORT_DIR)).replace("\\", "/")
 
-    selected = {
-        str(item).casefold()
-        for item in payload.get("sources", [])
-        if str(item).strip()
-    }
+
+def open_index():
+    if not EXPORT_DIR.is_dir():
+        raise RuntimeError("Папка локальных выгрузок недоступна.")
+    connection = sqlite3.connect(str(EXPORT_DIR / ".local-index.sqlite3"), timeout=60)
+    connection.row_factory = sqlite3.Row
+    connection.execute(
+        "CREATE TABLE IF NOT EXISTS records ("
+        "id INTEGER PRIMARY KEY, source_id TEXT NOT NULL, source_name TEXT NOT NULL, "
+        "title TEXT NOT NULL, fields_json TEXT NOT NULL)"
+    )
+    connection.execute(
+        "CREATE TABLE IF NOT EXISTS file_state ("
+        "source_id TEXT PRIMARY KEY, size INTEGER NOT NULL, mtime_ns INTEGER NOT NULL)"
+    )
+    connection.execute(
+        "CREATE VIRTUAL TABLE IF NOT EXISTS search_index USING "
+        "fts5(record_id UNINDEXED, source_id UNINDEXED, source_name, body, "
+        "tokenize='unicode61 remove_diacritics 2')"
+    )
+    return connection
+
+
+def delete_source(connection, key: str):
+    connection.execute(
+        "DELETE FROM search_index WHERE rowid IN "
+        "(SELECT id FROM records WHERE source_id = ?)",
+        (key,),
+    )
+    connection.execute("DELETE FROM records WHERE source_id = ?", (key,))
+
+
+def refresh_index(connection):
     files = export_files()
-    results = []
-    matched = 0
+    current = {source_id(path): path for path in files}
+    saved = {
+        row["source_id"]: (row["size"], row["mtime_ns"])
+        for row in connection.execute("SELECT source_id, size, mtime_ns FROM file_state")
+    }
 
-    for path in files:
-        source = path.stem
-        source_id = str(path.relative_to(EXPORT_DIR)).replace("\\", "/")
-        if selected and source_id.casefold() not in selected:
+    for stale in set(saved) - set(current):
+        delete_source(connection, stale)
+        connection.execute("DELETE FROM file_state WHERE source_id = ?", (stale,))
+
+    for key, path in current.items():
+        try:
+            stat = path.stat()
+        except OSError:
             continue
+        marker = (stat.st_size, stat.st_mtime_ns)
+        if saved.get(key) == marker:
+            continue
+
+        delete_source(connection, key)
         try:
             for fields in records_from_file(path):
-                searchable = normalized(" ".join(
-                    [source] + list(fields.keys()) + list(fields.values())
-                ))
-                if terms and not all(term in searchable for term in terms):
-                    continue
-                matched += 1
-                if len(results) < MAX_RESULTS:
-                    results.append({
-                        "title": record_title(fields),
-                        "subtitle": f"Совпадение в источнике «{source}»",
-                        "source": source,
-                        "source_id": source_id,
-                        "fields": fields,
-                    })
+                title = record_title(fields)
+                body = " ".join([path.stem] + list(fields.keys()) + list(fields.values()))
+                cursor = connection.execute(
+                    "INSERT INTO records(source_id, source_name, title, fields_json) "
+                    "VALUES (?, ?, ?, ?)",
+                    (key, path.stem, title, json.dumps(fields, ensure_ascii=False)),
+                )
+                record_id = cursor.lastrowid
+                connection.execute(
+                    "INSERT INTO search_index(rowid, record_id, source_id, source_name, body) "
+                    "VALUES (?, ?, ?, ?, ?)",
+                    (record_id, record_id, key, path.stem, body),
+                )
         except (OSError, UnicodeError):
+            delete_source(connection, key)
             continue
+        connection.execute(
+            "INSERT INTO file_state(source_id, size, mtime_ns) VALUES (?, ?, ?) "
+            "ON CONFLICT(source_id) DO UPDATE SET size=excluded.size, mtime_ns=excluded.mtime_ns",
+            (key, stat.st_size, stat.st_mtime_ns),
+        )
+        connection.commit()
 
-    return {
-        "total": matched,
-        "results": results,
-        "truncated": matched > MAX_RESULTS,
-        "sources": [
-            {"id": str(path.relative_to(EXPORT_DIR)).replace("\\", "/"), "name": path.stem}
-            for path in files
-        ],
-    }
+    connection.commit()
+
+
+def make_fts_query(payload: dict) -> str:
+    tokens = []
+    for key in ("query", "birth_date", "region"):
+        value = normalized(str(payload.get(key, "") or ""))
+        tokens.extend(re.findall(r"[\w]+", value, flags=re.UNICODE))
+    unique_tokens = list(dict.fromkeys(tokens))
+    return " AND ".join(f'"{token.replace(chr(34), "")}"*' for token in unique_tokens)
+
+
+def search(payload: dict) -> dict:
+    if not Path("X:/").exists():
+        return {"total": 0, "results": [], "truncated": False, "error": "Диск X: отключён."}
+    fts_query = make_fts_query(payload)
+    if not fts_query:
+        return {"total": 0, "results": [], "truncated": False}
+
+    selected = [
+        str(item)
+        for item in payload.get("sources", [])
+        if str(item).strip()
+    ]
+    connection = open_index()
+    try:
+        refresh_index(connection)
+        where = "search_index MATCH ?"
+        params: list = [fts_query]
+        if selected:
+            marks = ",".join("?" for _ in selected)
+            where += f" AND records.source_id IN ({marks})"
+            params.extend(selected)
+
+        total = connection.execute(
+            f"SELECT COUNT(*) FROM search_index "
+            f"JOIN records ON records.id = search_index.rowid WHERE {where}",
+            params,
+        ).fetchone()[0]
+        rows = connection.execute(
+            f"SELECT records.source_name, records.title, records.fields_json "
+            f"FROM search_index JOIN records ON records.id = search_index.rowid "
+            f"WHERE {where} LIMIT ?",
+            params + [MAX_RESULTS],
+        ).fetchall()
+        results = [
+            {
+                "title": row["title"],
+                "subtitle": f"Совпадение в источнике «{row['source_name']}»",
+                "source": row["source_name"],
+                "fields": json.loads(row["fields_json"]),
+            }
+            for row in rows
+        ]
+        return {
+            "total": total,
+            "results": results,
+            "truncated": total > MAX_RESULTS,
+        }
+    finally:
+        connection.close()
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -237,7 +332,15 @@ class Handler(BaseHTTPRequestHandler):
         except (UnicodeDecodeError, json.JSONDecodeError, ValueError):
             self.send_error(400, "Invalid JSON")
             return
-        self.send_json(200, search(payload))
+        try:
+            self.send_json(200, search(payload))
+        except (OSError, sqlite3.Error, RuntimeError):
+            self.send_json(503, {
+                "total": 0,
+                "results": [],
+                "truncated": False,
+                "error": "Не удалось обновить локальный индекс. Проверьте диск X: и формат выгрузок.",
+            })
 
     def log_message(self, fmt, *args):
         # Do not log request bodies or search terms.
