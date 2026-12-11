@@ -1,3 +1,5 @@
+using System.Windows;
+
 namespace CronosLocalSearch;
 
 public partial class MainWindow
