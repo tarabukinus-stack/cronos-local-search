@@ -1,4 +1,4 @@
-name: Build Windows desktop app
+name: Build browser prototype (legacy)
 
 on:
   push:
@@ -35,7 +35,7 @@ jobs:
       - name: Upload app
         uses: actions/upload-artifact@v4
         with:
-          name: CronosLocalSearch-Windows
+          name: CronosLocalSearch-Browser-preview
           path: dist/CronosLocalSearch.exe
           if-no-files-found: error
           retention-days: 30
