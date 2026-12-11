@@ -17,6 +17,7 @@ public partial class MainWindow : Window
     private const string ExportDirectory = @"X:\КРОНОС\Идентиф. номера граждан Украины 2003\exports";
     public ObservableCollection<SourceOption> Sources { get; } = new();
     public ObservableCollection<SearchResult> Results { get; } = new();
+    private readonly SemaphoreSlim _searchGate = new(1, 1);
 
     public MainWindow()
     {
@@ -140,6 +141,16 @@ public partial class MainWindow : Window
             return;
         }
 
+        if (!await _searchGate.WaitAsync(0))
+        {
+            FooterStatus.Text = "Поиск уже выполняется. Дождитесь завершения.";
+            return;
+        }
+
+        SearchButton.IsEnabled = false;
+        ClearButton.IsEnabled = false;
+        QueryBox.IsEnabled = false;
+        SourceList.IsEnabled = false;
         FooterStatus.Text = "Индексирую новые выгрузки и ищу совпадения…";
         CountStatus.Text = "";
         try
@@ -161,6 +172,14 @@ public partial class MainWindow : Window
             Results.Clear();
             CountStatus.Text = "";
             FooterStatus.Text = "Ошибка поиска: " + ex.Message;
+        }
+        finally
+        {
+            SearchButton.IsEnabled = true;
+            ClearButton.IsEnabled = true;
+            QueryBox.IsEnabled = true;
+            SourceList.IsEnabled = true;
+            _searchGate.Release();
         }
     }
 }
@@ -361,14 +380,14 @@ internal static class ExportIndexer
         var connection = new SqliteConnection(new SqliteConnectionStringBuilder
         {
             DataSource = DatabasePath(root),
-            Mode = SqliteOpenMode.ReadWriteCreate,
-            Cache = SqliteCacheMode.Shared
+            Mode = SqliteOpenMode.ReadWriteCreate
         }.ToString());
         connection.Open();
         using var setup = connection.CreateCommand();
         setup.CommandText = @"
 PRAGMA journal_mode=WAL;
 PRAGMA synchronous=NORMAL;
+PRAGMA busy_timeout=30000;
 CREATE TABLE IF NOT EXISTS records (
     id INTEGER PRIMARY KEY,
     source_id TEXT NOT NULL,
