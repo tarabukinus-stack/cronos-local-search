@@ -32,16 +32,16 @@ dialog{background:#18242f;color:var(--ink);border:1px solid #3b4b57;border-radiu
 <main>
   <div class="kicker">Прототип интерфейса</div>
   <h1 class="headline">Один поиск по базе командировок</h1>
-  <p class="lead">Проверь, удобно ли искать по разным полям и открывать найденную запись. В этой версии показаны только вымышленные данные — реальные файлы Cronos пока не импортируются.</p>
+  <p class="lead">Ищи по любому полю. Если оставить строку пустой и нажать «Найти», приложение покажет все записи из подключённой базы. Сейчас это проверяется на вымышленных данных — файлы Cronos ещё не читаются.</p>
   <section class="search-card">
     <form id="searchForm">
       <div class="search-row"><span class="search-icon" aria-hidden="true">⌕</span><input id="query" autocomplete="off" placeholder="ФИО, пункт назначения, цель, номер документа…" aria-label="Поиск по тестовой базе"><button class="clear" type="button" id="clearBtn">Очистить</button><button class="search-button" type="submit">Найти</button></div>
     </form>
-    <div class="search-bottom"><span>Ищет одновременно по всем полям записей</span><div class="scope"><span>Командировки</span><span>Сотрудники</span><span>Документы</span></div></div>
+    <div class="search-bottom"><span>Пустой запрос + «Найти» = показать все записи</span><div class="scope"><span>Командировки</span><span>Сотрудники</span><span>Документы</span></div></div>
     <div class="file-panel"><p><strong>Проверка файла Cronos</strong><br>Выбери файлы .dat или .tad — приложение покажет имена и подтвердит, что тестовые файлы видны. Декодирование базы ещё не подключено.</p><button class="open-button" type="button" id="chooseBtn">Выбрать файлы</button><input id="files" type="file" multiple accept=".dat,.tad" hidden><div id="selectedFiles" class="selected-files"></div></div>
     <div class="diagnostics" id="diagnostics" role="status" aria-live="polite"><strong>Почему настоящая база пока не открывается:</strong> это тестовая страница. Парсер файлов Cronos ещё не подключён. Сейчас работает только поиск по вымышленным записям.</div>
   </section>
-  <div class="results-head"><h2>Тестовые записи</h2><span id="count">4 записи · данные вымышлены</span></div>
+  <div class="results-head"><h2>Результаты</h2><span id="count">Нажми «Найти» без запроса, чтобы показать все данные</span></div>
   <section class="result-list" id="results"></section>
 </main>
 <footer><span>Cronos Desk · тестовый макет</span><span>Без сервера и внешних запросов</span></footer>
@@ -57,10 +57,11 @@ const fields=[["Сотрудник","name"],["Подразделение","depar
 const results=document.getElementById("results");
 function esc(value){return String(value??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))}
 function initials(name){return name.split(/\s+/).slice(0,2).map(x=>x[0]).join("").toUpperCase()}
-function render(){
+function render(showAll=false){
  const q=document.getElementById("query").value.trim().toLocaleLowerCase("ru");
+ if(!q&&!showAll){results.innerHTML='<div class="empty">Введи запрос или нажми «Найти», чтобы показать все записи.</div>';document.getElementById("count").textContent="Ожидает поиска";return}
  const found=records.filter(r=>!q||Object.values(r).some(v=>String(v).toLocaleLowerCase("ru").includes(q)));
- document.getElementById("count").textContent=found.length+" записей · вымышленные данные";
+ document.getElementById("count").textContent=q?(found.length+" записей · вымышленные данные"):("Показаны все "+found.length+" записи · вымышленные данные");
  if(!found.length){results.innerHTML='<div class="empty">Совпадений нет. Попробуй другой запрос.</div>';return}
  results.innerHTML=found.map(r=>'<article class="card"><div class="card-top"><div class="avatar">'+esc(initials(r.name))+'</div><div><div class="card-title">'+esc(r.name)+'</div><div class="card-sub">'+esc(r.department)+' · '+esc(r.id)+'</div></div><span class="tag">Командировка</span></div><div class="fields"><div><div class="field-label">Направление</div><div class="field-value">'+esc(r.destination)+'</div></div><div><div class="field-label">Период</div><div class="field-value">'+esc(r.from)+' — '+esc(r.to)+'</div></div><div><div class="field-label">Цель</div><div class="field-value">'+esc(r.purpose)+'</div></div><div><div class="field-label">Документ</div><div class="field-value">'+esc(r.document)+'</div></div></div><button class="open-record" data-id="'+esc(r.id)+'">Открыть запись →</button></article>').join("");
  results.querySelectorAll("[data-id]").forEach(btn=>btn.addEventListener("click",()=>openRecord(btn.dataset.id)));
@@ -72,7 +73,7 @@ function openRecord(id){
  document.getElementById("detailGrid").innerHTML=fields.map(([label,key])=>'<div class="detail-item"><div class="field-label">'+esc(label)+'</div><div class="field-value">'+esc(r[key])+'</div></div>').join("");
  document.getElementById("recordDialog").showModal();
 }
-document.getElementById("searchForm").addEventListener("submit",e=>{e.preventDefault();render()});
+document.getElementById("searchForm").addEventListener("submit",e=>{e.preventDefault();render(true)});
 document.getElementById("query").addEventListener("input",render);
 document.getElementById("clearBtn").addEventListener("click",()=>{document.getElementById("query").value="";render();document.getElementById("query").focus()});
 document.getElementById("closeDialog").addEventListener("click",()=>document.getElementById("recordDialog").close());
