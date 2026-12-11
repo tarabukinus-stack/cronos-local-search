@@ -39,19 +39,19 @@ public partial class MainWindow : Window
             }
 
             Directory.CreateDirectory(ExportDirectory);
-            var paths = await Task.Run(() => ExportIndexer.ListDataFiles(ExportDirectory));
+            var paths = await Task.Run(() => ExportIndexer.ListSourceFolders(ExportDirectory));
             Sources.Clear();
             foreach (var path in paths)
             {
-                var id = ExportIndexer.GetSourceId(ExportDirectory, path);
-                Sources.Add(new SourceOption(id, Path.GetFileNameWithoutExtension(path)));
+                var id = Path.GetFullPath(path).ToUpperInvariant();
+                Sources.Add(new SourceOption(id, ExportIndexer.GetFolderDisplayName(ExportDirectory, path)));
             }
 
             DriveStatus.Text = "Диск X: подключён";
             DriveBadge.Background = System.Windows.Media.Brushes.Honeydew;
             FooterStatus.Text = Sources.Count == 0
-                ? "Добавьте выгрузки .txt, .csv, .xls или .xlsx в папку exports либо подключите файл с диска X:."
-                : "Источников: " + Sources.Count + ". Выберите базы и выполните глобальный поиск.";
+                ? "Подключите папки банков Cronos на диске X:."
+                : "Папок-источников: " + Sources.Count + ". Выберите банки и выполните глобальный поиск.";
             CountStatus.Text = "";
         }
         catch (Exception ex)
@@ -69,12 +69,10 @@ public partial class MainWindow : Window
             return;
         }
 
-        var picker = new OpenFileDialog
+        var picker = new OpenFolderDialog
         {
-            Title = "Выберите выгрузки Cronos с диска X:",
-            Filter = "Выгрузки Cronos (*.txt;*.csv;*.xls;*.xlsx)|*.txt;*.csv;*.xls;*.xlsx|Все файлы (*.*)|*.*",
+            Title = "Выберите папки банков Cronos на диске X:",
             Multiselect = true,
-            CheckFileExists = true,
             InitialDirectory = ExportDirectory
         };
         if (picker.ShowDialog(this) != true)
@@ -82,13 +80,13 @@ public partial class MainWindow : Window
 
         try
         {
-            await Task.Run(() => ExportIndexer.AddConnectedFiles(ExportDirectory, picker.FileNames));
+            await Task.Run(() => ExportIndexer.AddConnectedFolders(ExportDirectory, picker.FolderNames));
             await RefreshSourcesAsync();
-            FooterStatus.Text = "Источники подключены. Выберите нужные слева и выполните общий поиск.";
+            FooterStatus.Text = "Папки подключены. Отметьте нужные банки слева и выполните поиск.";
         }
         catch (Exception ex)
         {
-            FooterStatus.Text = "Не удалось подключить выгрузку: " + ex.Message;
+            FooterStatus.Text = "Не удалось подключить папку: " + ex.Message;
         }
     }
 
@@ -199,20 +197,72 @@ internal static class ExportIndexer
     private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = false };
     private static readonly Regex Tokens = new(@"[\p{L}\p{N}_]+", RegexOptions.Compiled);
 
-    public static List<string> ListDataFiles(string root)
+    public static List<string> ListSourceFolders(string root)
     {
-        var files = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        if (Directory.Exists(root))
+        var folders = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var configPath = Path.Combine(root, ".connected-source-folders.json");
+        if (File.Exists(configPath))
         {
-            var options = new EnumerationOptions
+            try
             {
-                RecurseSubdirectories = true,
-                IgnoreInaccessible = true,
-                AttributesToSkip = FileAttributes.ReparsePoint
-            };
+                var connected = JsonSerializer.Deserialize<List<string>>(File.ReadAllText(configPath)) ?? new();
+                foreach (var path in connected)
+                    if (Directory.Exists(path) && IsOnXDrive(path) && !IsDriveRoot(path))
+                        folders.Add(Path.GetFullPath(path));
+            }
+            catch (JsonException) { }
+            catch (IOException) { }
+        }
+
+        // Keep compatibility with earlier file-based connections by exposing their parent folder.
+        var fileConfigPath = Path.Combine(root, ".connected-exports.json");
+        if (File.Exists(fileConfigPath))
+        {
+            try
+            {
+                var connected = JsonSerializer.Deserialize<List<string>>(File.ReadAllText(fileConfigPath)) ?? new();
+                foreach (var path in connected)
+                    if (File.Exists(path) && IsSupportedExport(path) && IsOnXDrive(path))
+                        folders.Add(Path.GetDirectoryName(Path.GetFullPath(path))!);
+            }
+            catch (JsonException) { }
+            catch (IOException) { }
+        }
+
+        if (Directory.Exists(root) && Directory.EnumerateFiles(root).Any(IsSupportedExport))
+            folders.Add(Path.GetFullPath(root));
+
+        return folders.OrderBy(p => p, StringComparer.OrdinalIgnoreCase).ToList();
+    }
+
+    public static string GetFolderDisplayName(string root, string folder)
+    {
+        var full = Path.GetFullPath(folder).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        return full.Equals(Path.GetFullPath(root).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
+            StringComparison.OrdinalIgnoreCase)
+            ? Path.GetFileName(root.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar))
+            : Path.GetFileName(full);
+    }
+
+    public static List<string> ListDataFiles(string root, IEnumerable<string>? selectedFolders = null)
+    {
+        var folders = (selectedFolders ?? ListSourceFolders(root))
+            .Where(Directory.Exists)
+            .Select(Path.GetFullPath)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+        var files = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var options = new EnumerationOptions
+        {
+            RecurseSubdirectories = true,
+            IgnoreInaccessible = true,
+            AttributesToSkip = FileAttributes.ReparsePoint
+        };
+        foreach (var folder in folders)
+        {
             foreach (var extension in new[] { ".txt", ".csv", ".xls", ".xlsx" })
             {
-                foreach (var path in Directory.EnumerateFiles(root, "*" + extension, options).Take(5000))
+                foreach (var path in Directory.EnumerateFiles(folder, "*" + extension, options))
                     files.Add(Path.GetFullPath(path));
             }
         }
@@ -225,7 +275,8 @@ internal static class ExportIndexer
                 var connected = JsonSerializer.Deserialize<List<string>>(File.ReadAllText(configPath)) ?? new();
                 foreach (var path in connected)
                 {
-                    if (File.Exists(path) && IsSupportedExport(path) && IsOnXDrive(path))
+                    if (File.Exists(path) && IsSupportedExport(path) && IsOnXDrive(path) &&
+                        (selectedFolders is null || folders.Any(folder => IsPathWithin(folder, path))))
                         files.Add(Path.GetFullPath(path));
                 }
             }
@@ -238,11 +289,11 @@ internal static class ExportIndexer
     public static string GetSourceId(string root, string path) =>
         Path.GetFullPath(path).ToUpperInvariant();
 
-    public static void AddConnectedFiles(string root, IEnumerable<string> paths)
+    public static void AddConnectedFolders(string root, IEnumerable<string> paths)
     {
         if (!Directory.Exists(@"X:\"))
             throw new InvalidOperationException("Диск X: отключён.");
-        var configPath = Path.Combine(root, ".connected-exports.json");
+        var configPath = Path.Combine(root, ".connected-source-folders.json");
         var connected = File.Exists(configPath)
             ? JsonSerializer.Deserialize<List<string>>(File.ReadAllText(configPath)) ?? new List<string>()
             : new List<string>();
@@ -250,12 +301,10 @@ internal static class ExportIndexer
         foreach (var path in paths)
         {
             var fullPath = Path.GetFullPath(path);
-            if (!IsSupportedExport(fullPath))
-                throw new InvalidOperationException("Поддерживаются выгрузки .txt, .csv, .xls и .xlsx.");
-            if (!File.Exists(fullPath))
-                throw new FileNotFoundException("Файл выгрузки не найден.", fullPath);
-            if (!IsOnXDrive(fullPath))
-                throw new InvalidOperationException("Для локального хранения выберите выгрузки на диске X:.");
+            if (!Directory.Exists(fullPath))
+                throw new DirectoryNotFoundException("Папка банка не найдена: " + fullPath);
+            if (!IsOnXDrive(fullPath) || IsDriveRoot(fullPath))
+                throw new InvalidOperationException("Выберите папку банка на диске X:, а не корень диска.");
             if (!connected.Contains(fullPath, StringComparer.OrdinalIgnoreCase))
                 connected.Add(fullPath);
         }
@@ -263,6 +312,34 @@ internal static class ExportIndexer
         File.WriteAllText(configPath,
             JsonSerializer.Serialize(connected, JsonOptions),
             new UTF8Encoding(false));
+    }
+
+    private static string GetTableDisplayName(string fileName) =>
+        fileName.Trim() switch
+        {
+            "1" => "people",
+            "2" => "phone",
+            "3" => "people_phone",
+            "4" => "address",
+            "5" => "passport",
+            "7" => "anketa",
+            "8" => "Временная",
+            _ => fileName
+        };
+
+    private static bool IsDriveRoot(string path)
+    {
+        var full = Path.GetFullPath(path);
+        return string.Equals(full.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar,
+            Path.GetPathRoot(full), StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static bool IsPathWithin(string folder, string path)
+    {
+        var parent = Path.GetFullPath(folder).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+                    + Path.DirectorySeparatorChar;
+        var child = Path.GetFullPath(path);
+        return child.StartsWith(parent, StringComparison.OrdinalIgnoreCase);
     }
 
     private static bool IsSupportedExport(string path)
@@ -313,12 +390,21 @@ CREATE VIRTUAL TABLE IF NOT EXISTS search_index USING
     public static SearchOutcome Search(string root, string text, IReadOnlyCollection<string> selectedSources)
     {
         Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
-        var files = ListDataFiles(root);
-        if (files.Count == 0)
-            throw new InvalidOperationException("В папке exports нет поддерживаемых выгрузок (.txt, .csv, .xls, .xlsx). Добавьте или подключите файл с диска X:.");
+        var folders = selectedSources
+            .Where(Directory.Exists)
+            .Select(Path.GetFullPath)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+        if (folders.Length == 0)
+            throw new InvalidOperationException("Отметьте подключённые папки банков.");
 
+        var files = ListDataFiles(root, folders);
+        if (files.Count == 0)
+            throw new InvalidOperationException("В выбранных папках не найдены выгрузки .txt, .csv, .xls или .xlsx.");
+
+        var fileSourceIds = files.Select(path => GetSourceId(root, path)).ToArray();
         using var connection = Open(root);
-        RefreshIndex(connection, root, files);
+        RefreshIndex(connection, root, files, folders);
 
         var words = Tokens.Matches(text.ToLowerInvariant().Replace('ё', 'е'))
             .Select(m => m.Value)
@@ -334,7 +420,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS search_index USING
 
         var sourceParams = new List<string>();
         var index = 0;
-        foreach (var source in selectedSources)
+        foreach (var source in fileSourceIds)
         {
             var parameter = "$source" + index++;
             sourceParams.Add(parameter);
@@ -368,7 +454,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS search_index USING
         return new SearchOutcome { Total = total, Results = results };
     }
 
-    private static void RefreshIndex(SqliteConnection connection, string root, List<string> files)
+    private static void RefreshIndex(SqliteConnection connection, string root, List<string> files, IReadOnlyCollection<string> selectedFolders)
     {
         var current = files.ToDictionary(p => GetSourceId(root, p), p => p, StringComparer.OrdinalIgnoreCase);
         var saved = new Dictionary<string, (long Size, long Ticks)>(StringComparer.OrdinalIgnoreCase);
@@ -382,13 +468,24 @@ CREATE VIRTUAL TABLE IF NOT EXISTS search_index USING
 
         using (var cleanup = connection.BeginTransaction())
         {
-            foreach (var stale in saved.Keys.Except(current.Keys, StringComparer.OrdinalIgnoreCase).ToArray())
+            foreach (var stale in saved.Keys
+                         .Where(id => selectedFolders.Any(folder => IsPathWithin(folder, id)))
+                         .Except(current.Keys, StringComparer.OrdinalIgnoreCase)
+                         .ToArray())
                 DeleteSource(connection, cleanup, stale);
             cleanup.Commit();
         }
 
         foreach (var pair in current)
         {
+            var bankFolder = selectedFolders
+                .Where(folder => IsPathWithin(folder, pair.Value))
+                .OrderByDescending(folder => folder.Length)
+                .FirstOrDefault();
+            var bankName = bankFolder is null ? "" : GetFolderDisplayName(root, bankFolder);
+            var tableName = GetTableDisplayName(Path.GetFileNameWithoutExtension(pair.Value));
+            var sourceName = bankName.Length == 0 ? tableName : bankName + " · " + tableName;
+
             var info = new FileInfo(pair.Value);
             var marker = (info.Length, info.LastWriteTimeUtc.Ticks);
             if (saved.TryGetValue(pair.Key, out var old) && old == marker)
@@ -408,7 +505,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS search_index USING
                     insert.CommandText = "INSERT INTO records(source_id, source_name, title, fields_json) " +
                                          "VALUES($id,$name,$title,$fields); SELECT last_insert_rowid();";
                     insert.Parameters.AddWithValue("$id", pair.Key);
-                    insert.Parameters.AddWithValue("$name", Path.GetFileNameWithoutExtension(pair.Value));
+                    insert.Parameters.AddWithValue("$name", sourceName);
                     insert.Parameters.AddWithValue("$title", title);
                     insert.Parameters.AddWithValue("$fields", JsonSerializer.Serialize(fields, JsonOptions));
                     var recordId = Convert.ToInt64(insert.ExecuteScalar());
