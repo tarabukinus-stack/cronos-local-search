@@ -151,7 +151,7 @@ public partial class MainWindow : Window
         ClearButton.IsEnabled = false;
         QueryBox.IsEnabled = false;
         SourceList.IsEnabled = false;
-        FooterStatus.Text = "Индексирую новые выгрузки и ищу совпадения…";
+        FooterStatus.Text = "Индексирую выбранные папки. Повторный запуск поиска временно заблокирован…";
         CountStatus.Text = "";
         try
         {
