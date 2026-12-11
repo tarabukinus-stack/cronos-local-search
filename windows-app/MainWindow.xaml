@@ -40,6 +40,44 @@
                 </Setter.Value>
             </Setter>
         </Style>
+        <Style TargetType="ToggleButton" x:Key="SourceSwitch">
+            <Setter Property="Foreground" Value="#E5EAF2"/>
+            <Setter Property="FontSize" Value="13"/>
+            <Setter Property="Padding" Value="2,8"/>
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ToggleButton">
+                        <Grid Margin="{TemplateBinding Padding}">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="54"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Grid.Column="0" Text="{TemplateBinding Content}" Foreground="{TemplateBinding Foreground}"
+                                       FontSize="{TemplateBinding FontSize}" TextWrapping="Wrap" VerticalAlignment="Center"/>
+                            <Border x:Name="Track" Grid.Column="1" Width="42" Height="22" CornerRadius="11"
+                                    Background="#4B5568" HorizontalAlignment="Right">
+                                <Ellipse x:Name="Thumb" Fill="White" Width="16" Height="16" Margin="3" HorizontalAlignment="Left"/>
+                            </Border>
+                        </Grid>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="Track" Property="Background" Value="#5B67F1"/>
+                                <Setter TargetName="Thumb" Property="HorizontalAlignment" Value="Right"/>
+                            </Trigger>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter Property="Opacity" Value="0.86"/>
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter Property="Opacity" Value="0.5"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
         <Style TargetType="DataGrid">
             <Setter Property="Background" Value="White"/>
             <Setter Property="BorderThickness" Value="0"/>
@@ -74,19 +112,20 @@
                 </StackPanel>
                 <StackPanel Margin="20,6,20,20">
                     <TextBlock Text="ИСТОЧНИКИ" Foreground="#8F9BB0" FontSize="10" FontWeight="Bold" Margin="2,10,0,12"/>
+                    <Button Content="Выбрать папки банков…" Style="{StaticResource PrimaryButton}" HorizontalAlignment="Stretch" Margin="0,0,0,0" Padding="12,10" FontSize="12" Click="ConnectExport_Click"/>
+                    <Button Content="Обновить список" Style="{StaticResource SecondaryButton}" HorizontalAlignment="Stretch" Margin="0,8,0,12" Click="Refresh_Click"/>
+                    <TextBlock Text="Включите переключатели для поиска в банках:" Foreground="#AAB4C7" FontSize="11" TextWrapping="Wrap" Margin="2,0,0,6"/>
                     <ScrollViewer MaxHeight="430" VerticalScrollBarVisibility="Auto">
                         <ItemsControl x:Name="SourceList">
                             <ItemsControl.ItemTemplate>
                                 <DataTemplate>
-                                    <CheckBox IsChecked="{Binding IsSelected, UpdateSourceTrigger=PropertyChanged}"
-                                              Content="{Binding Name}" Foreground="#E5EAF2" FontSize="13"
-                                              Margin="2,7,0,7" Tag="{Binding Id}"/>
+                                    <ToggleButton Style="{StaticResource SourceSwitch}"
+                                                  IsChecked="{Binding IsSelected, UpdateSourceTrigger=PropertyChanged}"
+                                                  Content="{Binding Name}" Margin="2,2,0,2" Tag="{Binding Id}"/>
                                 </DataTemplate>
                             </ItemsControl.ItemTemplate>
                         </ItemsControl>
                     </ScrollViewer>
-                    <Button Content="Подключить папки банков…" Style="{StaticResource PrimaryButton}" HorizontalAlignment="Stretch" Margin="0,14,0,0" Padding="12,10" FontSize="12" Click="ConnectExport_Click"/>
-                    <Button Content="Обновить список" Style="{StaticResource SecondaryButton}" HorizontalAlignment="Stretch" Margin="0,8,0,0" Click="Refresh_Click"/>
                 </StackPanel>
                 <Border DockPanel.Dock="Bottom" Background="#202B40" CornerRadius="12" Margin="18,10,18,20" Padding="13">
                     <StackPanel>
