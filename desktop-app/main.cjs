@@ -83,7 +83,7 @@ async function readTextExport(filePath) {
   return parsed.map((row) => cleanRecord(path.basename(filePath), row));
 }
 
-async function runConverter(folder, outputDir) {
+async function runConverter(folder, outputDir, extraArgs = [], timeoutMs = 20 * 60 * 1000) {
   const converter = app.isPackaged
     ? path.join(process.resourcesPath, "tools", "croconvert.exe")
     : path.join(__dirname, "tools", "dist", "croconvert.exe");
@@ -95,14 +95,14 @@ async function runConverter(folder, outputDir) {
   }
 
   return await new Promise((resolve, reject) => {
-    const child = spawn(converter, ["--csv", "--outputdir", outputDir, folder], { windowsHide: true });
+    const child = spawn(converter, [...extraArgs, "--csv", "--outputdir", outputDir, folder], { windowsHide: true });
     let stdout = "";
     let stderr = "";
     const limit = 12000;
     const timer = setTimeout(() => {
       child.kill();
-      reject(new Error("Чтение базы превысило 20 минут и было остановлено. Проверь размер базы и свободное место на диске."));
-    }, 20 * 60 * 1000);
+      reject(new Error("Попытка чтения превысила " + Math.round(timeoutMs / 60000) + " минут и была остановлена. Проверь размер базы и свободное место на диске."));
+    }, timeoutMs);
 
     child.stdout.on("data", (chunk) => { stdout = (stdout + chunk.toString()).slice(-limit); });
     child.stderr.on("data", (chunk) => { stderr = (stderr + chunk.toString()).slice(-limit); });
@@ -110,16 +110,22 @@ async function runConverter(folder, outputDir) {
     child.on("close", (code) => {
       clearTimeout(timer);
       if (code === 0) resolve({ stdout, stderr });
-      else reject(new Error((stderr || stdout || ("Модуль завершился с кодом " + code)).trim()));
+      else {
+        const output = [stderr, stdout].filter(Boolean).join("\n").trim();
+        reject(new Error(output || ("Модуль завершился с кодом " + code)));
+      }
     });
   });
 }
 
 async function readConvertedTables(outputDir) {
-  const entries = await fs.readdir(outputDir, { withFileTypes: true });
+  let entries = [];
+  try {
+    entries = await fs.readdir(outputDir, { withFileTypes: true });
+  } catch (error) {
+    if (error.code !== "ENOENT") throw error;
+  }
   const csvFiles = entries.filter((entry) => entry.isFile() && entry.name.toLowerCase().endsWith(".csv"));
-  if (!csvFiles.length) throw new Error("Cronos-модуль завершился без ошибки, но не создал CSV-таблиц.");
-
   const loaded = [];
   const tables = [];
   for (const entry of csvFiles) {
@@ -136,6 +142,33 @@ async function readConvertedTables(outputDir) {
     for (const row of parsed) loaded.push(cleanRecord(entry.name, row));
   }
   return { loaded, tables };
+}
+
+async function convertCronosFolder(folder, tempRoot, event) {
+  const attempts = [
+    { key: "standard", label: "Пробую обычное чтение базы…", args: [], timeoutMs: 20 * 60 * 1000 },
+    { key: "strucrack", label: "Пробую восстановить ключ по CroStru…", args: ["--strucrack"], timeoutMs: 5 * 60 * 1000 },
+    { key: "dbcrack", label: "Пробую восстановить ключ по CroBank/CroIndex…", args: ["--dbcrack"], timeoutMs: 5 * 60 * 1000 }
+  ];
+  const reports = [];
+
+  for (const attempt of attempts) {
+    status(event, attempt.label);
+    const outputDir = path.join(tempRoot, attempt.key);
+    try {
+      const logs = await runConverter(folder, outputDir, attempt.args, attempt.timeoutMs);
+      const imported = await readConvertedTables(outputDir);
+      if (imported.tables.length) return { imported, logs, mode: attempt.key };
+
+      const log = [logs.stderr, logs.stdout].filter(Boolean).join("\n").trim();
+      reports.push(attempt.key + ": Конвертер завершился, но не нашёл таблиц."
+        + (log ? "\nВывод конвертера:\n" + log.slice(-4000) : "\nВывод конвертера пуст."));
+    } catch (error) {
+      reports.push(attempt.key + ": " + String(error.message || error).slice(-4000));
+    }
+  }
+
+  throw new Error(reports.join("\n\n"));
 }
 
 function makeSearch(query) {
@@ -169,18 +202,16 @@ ipcMain.handle("db:open", async (event) => {
       return { ok: false, reason: "Найдены файлы Cronos, но комплект базы неполный.", details: "В папке не хватает: " + missing.join(", ") + ". Выбери папку, где лежат файлы одной базы." };
     }
     const tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cronosdesk-"));
-    const outputDir = path.join(tempRoot, "converted");
     try {
-      status(event, "Читаю CroBank.dat локальным конвертером…");
-      const logs = await runConverter(folder, outputDir);
-      const imported = await readConvertedTables(outputDir);
-      records = imported.loaded;
-      tableNames = imported.tables;
+      const result = await convertCronosFolder(folder, tempRoot, event);
+      records = result.imported.loaded;
+      tableNames = result.imported.tables;
       currentFolderName = path.basename(folder);
       lastQuery = null;
       lastMatches = [];
       status(event, "База прочитана: " + records.length.toLocaleString("ru-RU") + " записей.");
-      return { ok: true, mode: "cronos", folderName: currentFolderName, fileCount: cronosFiles.length, tableCount: tableNames.length, recordCount: records.length, tables: tableNames, note: logs.stderr.trim() };
+      const recoveryNote = result.mode === "standard" ? "" : "Использован режим восстановления: " + result.mode + ". ";
+      return { ok: true, mode: "cronos", folderName: currentFolderName, fileCount: cronosFiles.length, tableCount: tableNames.length, recordCount: records.length, tables: tableNames, note: recoveryNote + (result.logs.stderr.trim() || "") };
     } catch (error) {
       records = [];
       tableNames = [];
@@ -189,9 +220,9 @@ ipcMain.handle("db:open", async (event) => {
       lastMatches = [];
       return {
         ok: false,
-        reason: "Не удалось прочитать CroBank.dat.",
+        reason: "Не удалось прочитать CroBank.dat после трёх попыток.",
         details: String(error.message || error),
-        hint: "Возможные причины: пароль или защита базы, несовместимая версия Cronos, отсутствующие файлы-компаньоны или повреждение базы."
+        hint: "Проверь полный комплект файлов одной базы и доступ к ним. Папка Cronos с CroSys и DLL находится отдельно; для текстовых выгрузок выбери папку с .txt-файлами."
       };
     } finally {
       await fs.rm(tempRoot, { recursive: true, force: true }).catch(() => {});
