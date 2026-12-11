@@ -1,0 +1,276 @@
+const { app, BrowserWindow, dialog, ipcMain } = require("electron");
+const path = require("node:path");
+const fs = require("node:fs/promises");
+const os = require("node:os");
+const { spawn } = require("node:child_process");
+const { randomUUID } = require("node:crypto");
+const { parse } = require("csv-parse/sync");
+
+let win;
+let records = [];
+let tableNames = [];
+let currentFolderName = "";
+let lastQuery = null;
+let lastMatches = [];
+
+function createWindow() {
+  win = new BrowserWindow({
+    width: 1320,
+    height: 860,
+    minWidth: 980,
+    minHeight: 640,
+    backgroundColor: "#101821",
+    title: "Cronos Desk",
+    webPreferences: {
+      preload: path.join(__dirname, "preload.cjs"),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true
+    }
+  });
+  win.loadFile(path.join(__dirname, "renderer", "index.html"));
+  win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+}
+
+function status(event, message, kind = "info") {
+  if (!event.sender.isDestroyed()) event.sender.send("app:status", { message, kind });
+}
+
+function normalize(value) {
+  return String(value ?? "").normalize("NFKC").toLocaleLowerCase("ru").trim();
+}
+
+function decodeText(buffer) {
+  if (buffer.length >= 3 && buffer[0] === 0xef && buffer[1] === 0xbb && buffer[2] === 0xbf) {
+    return buffer.subarray(3).toString("utf8");
+  }
+  try {
+    return new TextDecoder("utf-8", { fatal: true }).decode(buffer);
+  } catch {
+    return new TextDecoder("windows-1251").decode(buffer);
+  }
+}
+
+function detectDelimiter(text) {
+  const first = text.split(/\r?\n/, 1)[0] || "";
+  const choices = ["|", "\t", ";", ","];
+  return choices.sort((a, b) => first.split(b).length - first.split(a).length)[0];
+}
+
+function cleanRecord(source, raw) {
+  const fields = {};
+  for (const [key, value] of Object.entries(raw)) {
+    const label = String(key ?? "").replace(/^\ufeff/, "").trim();
+    if (!label) continue;
+    fields[label] = value == null ? "" : String(value).trim();
+  }
+  return { source, fields };
+}
+
+async function readTextExport(filePath) {
+  const buffer = await fs.readFile(filePath);
+  const text = decodeText(buffer);
+  const delimiter = detectDelimiter(text);
+  const parsed = parse(text, {
+    columns: true,
+    delimiter,
+    bom: true,
+    skip_empty_lines: true,
+    relax_column_count: true,
+    relax_quotes: true,
+    trim: false
+  });
+  return parsed.map((row) => cleanRecord(path.basename(filePath), row));
+}
+
+async function runConverter(folder, outputDir) {
+  const converter = app.isPackaged
+    ? path.join(process.resourcesPath, "tools", "croconvert.exe")
+    : path.join(__dirname, "tools", "dist", "croconvert.exe");
+
+  try {
+    await fs.access(converter);
+  } catch {
+    throw new Error("Не найден локальный модуль чтения CroBank.dat. Пересобери приложение или проверь комплектность установки.");
+  }
+
+  return await new Promise((resolve, reject) => {
+    const child = spawn(converter, ["--csv", "--outputdir", outputDir, folder], { windowsHide: true });
+    let stdout = "";
+    let stderr = "";
+    const limit = 12000;
+    const timer = setTimeout(() => {
+      child.kill();
+      reject(new Error("Чтение базы превысило 20 минут и было остановлено. Проверь размер базы и свободное место на диске."));
+    }, 20 * 60 * 1000);
+
+    child.stdout.on("data", (chunk) => { stdout = (stdout + chunk.toString()).slice(-limit); });
+    child.stderr.on("data", (chunk) => { stderr = (stderr + chunk.toString()).slice(-limit); });
+    child.on("error", (err) => { clearTimeout(timer); reject(new Error("Не удалось запустить модуль Cronos: " + err.message)); });
+    child.on("close", (code) => {
+      clearTimeout(timer);
+      if (code === 0) resolve({ stdout, stderr });
+      else reject(new Error((stderr || stdout || ("Модуль завершился с кодом " + code)).trim()));
+    });
+  });
+}
+
+async function readConvertedTables(outputDir) {
+  const entries = await fs.readdir(outputDir, { withFileTypes: true });
+  const csvFiles = entries.filter((entry) => entry.isFile() && entry.name.toLowerCase().endsWith(".csv"));
+  if (!csvFiles.length) throw new Error("Cronos-модуль завершился без ошибки, но не создал CSV-таблиц.");
+
+  const loaded = [];
+  const tables = [];
+  for (const entry of csvFiles) {
+    const filePath = path.join(outputDir, entry.name);
+    const text = decodeText(await fs.readFile(filePath));
+    const parsed = parse(text, {
+      columns: true,
+      bom: true,
+      skip_empty_lines: true,
+      relax_column_count: true,
+      relax_quotes: true
+    });
+    tables.push(entry.name);
+    for (const row of parsed) loaded.push(cleanRecord(entry.name, row));
+  }
+  return { loaded, tables };
+}
+
+function makeSearch(query) {
+  const q = normalize(query);
+  const matches = [];
+  for (const record of records) {
+    if (!q || Object.values(record.fields).some((value) => normalize(value).includes(q))) matches.push(record);
+  }
+  lastQuery = q;
+  lastMatches = matches;
+  return matches;
+}
+
+ipcMain.handle("db:open", async (event) => {
+  const result = await dialog.showOpenDialog(win, { title: "Выбери папку базы Cronos", properties: ["openDirectory"] });
+  if (result.canceled || !result.filePaths.length) return { canceled: true };
+
+  const folder = result.filePaths[0];
+  status(event, "Проверяю файлы базы…");
+  const entries = await fs.readdir(folder, { withFileTypes: true });
+  const localFiles = entries.filter((entry) => entry.isFile()).map((entry) => entry.name);
+  const lower = new Set(localFiles.map((name) => name.toLowerCase()));
+  const cronosFiles = localFiles.filter((name) => /\.(dat|tad)$/i.test(name));
+  const bankFile = [...lower].find((name) => name === "crobank.dat");
+  const textFiles = localFiles.filter((name) => /\.(txt|csv|tsv)$/i.test(name));
+
+  if (bankFile) {
+    const required = ["crobank.dat", "crobank.tad", "crostru.dat", "crostru.tad"];
+    const missing = required.filter((name) => !lower.has(name));
+    if (missing.length) {
+      return { ok: false, reason: "Найдены файлы Cronos, но комплект базы неполный.", details: "В папке не хватает: " + missing.join(", ") + ". Выбери папку, где лежат файлы одной базы." };
+    }
+    const tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cronosdesk-"));
+    const outputDir = path.join(tempRoot, "converted");
+    try {
+      status(event, "Читаю CroBank.dat локальным конвертером…");
+      const logs = await runConverter(folder, outputDir);
+      const imported = await readConvertedTables(outputDir);
+      records = imported.loaded;
+      tableNames = imported.tables;
+      currentFolderName = path.basename(folder);
+      lastQuery = null;
+      lastMatches = [];
+      status(event, "База прочитана: " + records.length.toLocaleString("ru-RU") + " записей.");
+      return { ok: true, mode: "cronos", folderName: currentFolderName, fileCount: cronosFiles.length, tableCount: tableNames.length, recordCount: records.length, tables: tableNames, note: logs.stderr.trim() };
+    } catch (error) {
+      records = [];
+      tableNames = [];
+      currentFolderName = "";
+      lastQuery = null;
+      lastMatches = [];
+      return {
+        ok: false,
+        reason: "Не удалось прочитать CroBank.dat.",
+        details: String(error.message || error),
+        hint: "Возможные причины: пароль или защита базы, несовместимая версия Cronos, отсутствующие файлы-компаньоны или повреждение базы."
+      };
+    } finally {
+      await fs.rm(tempRoot, { recursive: true, force: true }).catch(() => {});
+    }
+  }
+
+  if (textFiles.length) {
+    status(event, "Читаю текстовые выгрузки локально…");
+    const loaded = [];
+    const tables = [];
+    const failures = [];
+    for (const filename of textFiles) {
+      try {
+        const rows = await readTextExport(path.join(folder, filename));
+        loaded.push(...rows);
+        tables.push(filename);
+      } catch (error) {
+        failures.push(filename + ": " + (error.message || error));
+      }
+    }
+    if (!loaded.length) {
+      return { ok: false, reason: "Текстовые файлы найдены, но ни один не удалось разобрать.", details: failures.join("\n") || "Не найден заголовок таблицы." };
+    }
+    records = loaded;
+    tableNames = tables;
+    currentFolderName = path.basename(folder);
+    lastQuery = null;
+    lastMatches = [];
+    status(event, "Текстовые выгрузки открыты: " + records.length.toLocaleString("ru-RU") + " записей.");
+    return { ok: true, mode: "text", folderName: currentFolderName, fileCount: textFiles.length, tableCount: tableNames.length, recordCount: records.length, tables: tableNames, warnings: failures };
+  }
+
+  return {
+    ok: false,
+    reason: "В папке не нашёл CroBank.dat и текстовых таблиц.",
+    details: "Найдено файлов Cronos .dat/.tad: " + cronosFiles.length + ". Для прямого открытия выбери полную папку базы с CroBank.dat; для выгрузок подойдут .txt, .csv или .tsv."
+  };
+});
+
+ipcMain.handle("db:search", async (_event, payload = {}) => {
+  if (!records.length) return { ok: false, reason: "Сначала открой папку базы." };
+  const query = String(payload.query ?? "");
+  const page = Math.max(1, Number(payload.page) || 1);
+  const pageSize = 80;
+  const matches = makeSearch(query);
+  return {
+    ok: true,
+    query: normalize(query),
+    total: matches.length,
+    page,
+    pageSize,
+    pages: Math.max(1, Math.ceil(matches.length / pageSize)),
+    records: matches.slice((page - 1) * pageSize, page * pageSize),
+    tables: tableNames,
+    folderName: currentFolderName
+  };
+});
+
+function csvCell(value) {
+  const text = String(value ?? "");
+  return '"' + text.replace(/"/g, '""') + '"';
+}
+
+ipcMain.handle("db:export", async (_event, query = "") => {
+  if (!records.length) return { ok: false, reason: "Сначала открой базу." };
+  const matches = makeSearch(query);
+  const columns = [...new Set(["Источник", ...matches.flatMap((record) => Object.keys(record.fields))])];
+  const header = columns.map(csvCell).join(";");
+  const rows = matches.map((record) => columns.map((column) => csvCell(column === "Источник" ? record.source : record.fields[column] ?? "")).join(";"));
+  const save = await dialog.showSaveDialog(win, {
+    title: "Сохранить найденные записи",
+    defaultPath: "CronosDesk-export.csv",
+    filters: [{ name: "CSV", extensions: ["csv"] }]
+  });
+  if (save.canceled || !save.filePath) return { canceled: true };
+  await fs.writeFile(save.filePath, "\ufeff" + [header, ...rows].join("\r\n"), "utf8");
+  return { ok: true, count: matches.length, fileName: path.basename(save.filePath) };
+});
+
+app.whenReady().then(createWindow);
+app.on("window-all-closed", () => { if (process.platform !== "darwin") app.quit(); });
+app.on("activate", () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
