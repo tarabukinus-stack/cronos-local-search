@@ -114,6 +114,7 @@
                     <TextBlock Text="ИСТОЧНИКИ" Foreground="#8F9BB0" FontSize="10" FontWeight="Bold" Margin="2,10,0,12"/>
                     <Button Content="Выбрать папки банков…" Style="{StaticResource PrimaryButton}" HorizontalAlignment="Stretch" Margin="0,0,0,0" Padding="12,10" FontSize="12" Click="ConnectExport_Click"/>
                     <Button Content="Обновить список" Style="{StaticResource SecondaryButton}" HorizontalAlignment="Stretch" Margin="0,8,0,12" Click="Refresh_Click"/>
+                    <Button Content="Показать тестовую связку" Style="{StaticResource SecondaryButton}" HorizontalAlignment="Stretch" Margin="0,0,0,12" Click="ShowSyntheticLinkedExample_Click"/>
                     <TextBlock Text="Включите переключатели для поиска в банках:" Foreground="#AAB4C7" FontSize="11" TextWrapping="Wrap" Margin="2,0,0,6"/>
                     <ScrollViewer MaxHeight="430" VerticalScrollBarVisibility="Auto">
                         <ItemsControl x:Name="SourceList" ItemsSource="{Binding Sources}">
