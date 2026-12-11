@@ -61,7 +61,7 @@ public partial class MainWindow : Window
 
     private async void ConnectExport_Click(object sender, RoutedEventArgs e)
     {
-        if (!Directory.Exists(@"X:\\"))
+        if (!Directory.Exists(@"X:\"))
         {
             FooterStatus.Text = "Подключите диск X: перед добавлением источника.";
             return;
@@ -235,7 +235,7 @@ internal static class ExportIndexer
 
     public static void AddConnectedFiles(string root, IEnumerable<string> paths)
     {
-        if (!Directory.Exists(@"X:\\"))
+        if (!Directory.Exists(@"X:\"))
             throw new InvalidOperationException("Диск X: отключён.");
         var configPath = Path.Combine(root, ".connected-exports.json");
         var connected = File.Exists(configPath)
@@ -261,7 +261,7 @@ internal static class ExportIndexer
     }
 
     private static bool IsOnXDrive(string path) =>
-        string.Equals(Path.GetPathRoot(Path.GetFullPath(path)), @"X:\\", StringComparison.OrdinalIgnoreCase);
+        string.Equals(Path.GetPathRoot(Path.GetFullPath(path)), @"X:\", StringComparison.OrdinalIgnoreCase);
 
     private static string DatabasePath(string root) => Path.Combine(root, ".local-index.sqlite3");
 
