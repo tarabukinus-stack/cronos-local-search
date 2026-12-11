@@ -133,7 +133,7 @@
                 </Grid>
             </Border>
             <Border Grid.Row="3" Background="White" CornerRadius="16" BorderBrush="#E8EBF1" BorderThickness="1" Padding="4">
-                <DataGrid x:Name="ResultsGrid" ItemsSource="{Binding Results}" SelectionMode="Single">
+                <DataGrid x:Name="ResultsGrid" ItemsSource="{Binding Results}" SelectionMode="Single" RowDetailsVisibilityMode="VisibleWhenSelected">
                     <DataGrid.Columns>
                         <DataGridTextColumn Header="ЗАПИСЬ" Binding="{Binding Title}" Width="2*"/>
                         <DataGridTextColumn Header="ИСТОЧНИК" Binding="{Binding Source}" Width="*"/>
