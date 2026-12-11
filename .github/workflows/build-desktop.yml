@@ -1,0 +1,41 @@
+name: Build Windows desktop app
+
+on:
+  push:
+    branches:
+      - local-cronos-integration
+    paths:
+      - "local_server.py"
+      - "index.html"
+      - "desktop_launcher.py"
+      - ".github/workflows/build-desktop.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install packager
+        run: python -m pip install pyinstaller
+      - name: Build portable executable
+        run: >-
+          pyinstaller --noconfirm --clean --onefile --console
+          --add-data "local_server.py;."
+          --add-data "index.html;."
+          --name CronosLocalSearch desktop_launcher.py
+      - name: Upload app
+        uses: actions/upload-artifact@v4
+        with:
+          name: CronosLocalSearch-Windows
+          path: dist/CronosLocalSearch.exe
+          if-no-files-found: error
+          retention-days: 30
