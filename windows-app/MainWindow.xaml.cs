@@ -168,6 +168,7 @@ public partial class MainWindow : Window
         SearchButton.IsEnabled = false;
         ClearButton.IsEnabled = false;
         QueryBox.IsEnabled = false;
+        SearchModeBox.IsEnabled = false;
         SourceList.IsEnabled = false;
         ProgressPanel.Visibility = Visibility.Visible;
         SearchProgressBar.Value = 0;
@@ -219,6 +220,7 @@ public partial class MainWindow : Window
             SearchButton.IsEnabled = true;
             ClearButton.IsEnabled = true;
             QueryBox.IsEnabled = true;
+            SearchModeBox.IsEnabled = true;
             SourceList.IsEnabled = true;
             _searchGate.Release();
         }
@@ -695,10 +697,19 @@ CREATE VIRTUAL TABLE IF NOT EXISTS search_index USING
                 .ToDictionary(pair => pair.Key, pair => pair.Value);
         }
 
-        var matching = candidates.Where(pair => words.All(word =>
+        if (mode == SearchMode.All)
+        {
+            var allValues = Normalize(string.Join(" ", candidates.Select(pair => pair.Value)));
+            if (!words.All(word => allValues.Contains(Normalize(word), StringComparison.Ordinal)))
+                return new Dictionary<string, string>();
+            return candidates.Where(pair => words.Any(word =>
+                    Normalize(pair.Value).Contains(Normalize(word), StringComparison.Ordinal)))
+                .ToDictionary(pair => pair.Key, pair => pair.Value);
+        }
+
+        return candidates.Where(pair => words.All(word =>
                 Normalize(pair.Value).Contains(Normalize(word), StringComparison.Ordinal)))
             .ToDictionary(pair => pair.Key, pair => pair.Value);
-        return matching;
     }
 
     private static void RefreshIndex(SqliteConnection connection, string root, List<string> files,
