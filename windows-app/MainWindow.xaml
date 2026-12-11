@@ -85,7 +85,8 @@
                             </ItemsControl.ItemTemplate>
                         </ItemsControl>
                     </ScrollViewer>
-                    <Button Content="Обновить список" Style="{StaticResource SecondaryButton}" HorizontalAlignment="Stretch" Margin="0,14,0,0" Click="Refresh_Click"/>
+                    <Button Content="Подключить выгрузки…" Style="{StaticResource PrimaryButton}" HorizontalAlignment="Stretch" Margin="0,14,0,0" Padding="12,10" FontSize="12" Click="ConnectExport_Click"/>
+                    <Button Content="Обновить список" Style="{StaticResource SecondaryButton}" HorizontalAlignment="Stretch" Margin="0,8,0,0" Click="Refresh_Click"/>
                 </StackPanel>
                 <Border DockPanel.Dock="Bottom" Background="#202B40" CornerRadius="12" Margin="18,10,18,20" Padding="13">
                     <StackPanel>
