@@ -16,6 +16,7 @@ main{max-width:1120px;margin:auto;padding:58px 24px 45px}.kicker{color:var(--acc
 .search-row{display:flex;align-items:center;gap:12px;background:#111a22;border:1px solid #33424e;border-radius:13px;padding:7px 8px 7px 15px}.search-icon{color:#91a2ae;font-size:19px}.search-row input{flex:1;min-width:0;background:none;border:0;outline:0;color:var(--ink);font-size:15px;padding:11px 0}.search-row input::placeholder{color:#798894}.clear{border:0;color:#9baab5;background:none;font-size:12px;padding:9px}.search-button,.open-button{border:0;border-radius:10px;background:var(--accent);color:#0d211a;font-size:13px;font-weight:800;padding:12px 18px}.search-button:hover,.open-button:hover{filter:brightness(1.07)}
 .search-bottom{display:flex;justify-content:space-between;gap:12px;align-items:center;margin:13px 2px 0;font-size:11px;color:var(--muted)}.scope{display:flex;gap:7px;flex-wrap:wrap}.scope span{border:1px solid #344450;background:#202d38;border-radius:99px;padding:6px 9px;color:#b8c4cc}
 .file-panel{margin-top:13px;padding:13px 14px;border:1px dashed #53616c;border-radius:12px;display:flex;align-items:center;gap:13px;flex-wrap:wrap}.file-panel p{margin:0;color:#aab7c1;font-size:12px;line-height:1.5;flex:1;min-width:230px}.file-panel strong{color:var(--ink)}.open-button{background:#263742;color:var(--ink);border:1px solid #52616b;padding:10px 13px;font-size:12px}.selected-files{width:100%;color:var(--amber);font-size:11px}
+.diagnostics{margin-top:12px;background:#26231b;border:1px solid #5c4d33;border-radius:12px;padding:13px 14px;color:#e8d8b2;font-size:11px;line-height:1.65}.diagnostics strong{color:#ffe3a2}.diagnostics .bad{color:#ffb6a8}.diagnostics .ok{color:#a1e8c9}
 .notice{margin-top:14px;background:#2a281e;border:1px solid #504631;border-radius:11px;padding:12px 14px;color:#e5d5ad;font-size:11px;line-height:1.55}
 .results-head{display:flex;justify-content:space-between;align-items:end;gap:12px;margin:33px 2px 13px}.results-head h2{font-size:16px;margin:0;letter-spacing:-.02em}.results-head span{font-size:11px;color:var(--muted)}.result-list{display:grid;gap:10px}.card{border:1px solid var(--line);background:#17222d;border-radius:15px;padding:17px;transition:.15s}.card:hover{border-color:#4d675f;background:#1a2832}.card-top{display:flex;align-items:start;gap:12px}.avatar{width:38px;height:38px;border-radius:12px;display:grid;place-items:center;background:#244238;color:var(--accent);font-weight:800;font-size:12px;flex:none}.card-title{font-size:14px;font-weight:750;line-height:1.4}.card-sub{font-size:11px;color:var(--muted);margin-top:4px}.tag{margin-left:auto;border:1px solid #35444f;border-radius:99px;padding:6px 9px;font-size:10px;color:#b5c1c9;white-space:nowrap}.fields{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin:15px 0 0;padding-top:13px;border-top:1px solid #293640}.field-label{color:#82929e;font-size:9px;text-transform:uppercase;letter-spacing:.08em;margin-bottom:5px}.field-value{font-size:11px;color:#e0e8ed;overflow-wrap:anywhere}.open-record{margin-top:14px;background:none;border:0;color:var(--accent);font-weight:700;font-size:11px;padding:0}.empty{padding:34px;border:1px dashed #35434f;border-radius:15px;text-align:center;color:var(--muted);font-size:12px;line-height:1.7}
 footer{max-width:1120px;padding:0 24px 24px;margin:auto;color:#64737f;font-size:10px;display:flex;justify-content:space-between}
@@ -38,7 +39,7 @@ dialog{background:#18242f;color:var(--ink);border:1px solid #3b4b57;border-radiu
     </form>
     <div class="search-bottom"><span>Ищет одновременно по всем полям записей</span><div class="scope"><span>Командировки</span><span>Сотрудники</span><span>Документы</span></div></div>
     <div class="file-panel"><p><strong>Проверка файла Cronos</strong><br>Выбери файлы .dat или .tad — приложение покажет имена и подтвердит, что тестовые файлы видны. Декодирование базы ещё не подключено.</p><button class="open-button" type="button" id="chooseBtn">Выбрать файлы</button><input id="files" type="file" multiple accept=".dat,.tad" hidden><div id="selectedFiles" class="selected-files"></div></div>
-    <div class="notice">Важно: выбор файлов в этой демо-странице не загружает их никуда и не читает содержимое. Парсер Cronos добавим после проверки формата CroBank/CroIndex.</div>
+    <div class="diagnostics" id="diagnostics" role="status" aria-live="polite"><strong>Почему настоящая база пока не открывается:</strong> это тестовая страница. Парсер файлов Cronos ещё не подключён. Сейчас работает только поиск по вымышленным записям.</div>
   </section>
   <div class="results-head"><h2>Тестовые записи</h2><span id="count">4 записи · данные вымышлены</span></div>
   <section class="result-list" id="results"></section>
@@ -77,7 +78,21 @@ document.getElementById("clearBtn").addEventListener("click",()=>{document.getEl
 document.getElementById("closeDialog").addEventListener("click",()=>document.getElementById("recordDialog").close());
 document.getElementById("recordDialog").addEventListener("click",e=>{if(e.target.id==="recordDialog")e.target.close()});
 document.getElementById("chooseBtn").addEventListener("click",()=>document.getElementById("files").click());
-document.getElementById("files").addEventListener("change",e=>{const list=Array.from(e.target.files||[]);document.getElementById("selectedFiles").textContent=list.length?("Выбрано локально: "+list.map(f=>f.name).join(", ")):""});
+function sizeLabel(bytes){if(bytes<1024)return bytes+" Б";if(bytes<1024*1024)return (bytes/1024).toFixed(1)+" КБ";return (bytes/1024/1024).toFixed(2)+" МБ"}
+function showFileDiagnostics(list){
+ const selected=document.getElementById("selectedFiles");
+ const box=document.getElementById("diagnostics");
+ if(!list.length){selected.textContent="";box.innerHTML="<strong>Почему настоящая база пока не открывается:</strong> это тестовая страница. Парсер файлов Cronos ещё не подключён. Сейчас работает только поиск по вымышленным записям.";return}
+ selected.textContent="Выбрано локально: "+list.map(f=>f.name+" ("+sizeLabel(f.size)+")").join(", ");
+ const rows=list.map(f=>{
+  const ext=f.name.toLowerCase().split(".").pop();
+  if(f.size===0)return '<span class="bad">'+esc(f.name)+": файл пустой.</span>";
+  if(ext!=="dat"&&ext!=="tad")return '<span class="bad">'+esc(f.name)+": неподдерживаемое расширение. Ожидается .dat или .tad.</span>";
+  return '<span>'+esc(f.name)+" ("+sizeLabel(f.size)+"): файл выбран, но содержимое не разобрано — модуль чтения Cronos ещё не подключён.</span>";
+ }).join("<br>");
+ box.innerHTML="<strong>Диагностика выбранных файлов:</strong><br>"+rows+"<br><br><strong>Причина:</strong> приложение пока умеет искать только в демонстрационных записях. Файлы остаются на устройстве и не отправляются на сервер.";
+}
+document.getElementById("files").addEventListener("change",e=>showFileDiagnostics(Array.from(e.target.files||[])));
 render();
 </script>
 </body>
