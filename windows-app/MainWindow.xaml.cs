@@ -30,7 +30,13 @@ public partial class MainWindow : Window
     {
         try
         {
-            if (!Directory.Exists(@"X:\"))
+            if (SearchModeBox.SelectedIndex == 7)
+        {
+            await RunDemoRuUaAsync(query);
+            return;
+        }
+
+        if (!Directory.Exists(@"X:\"))
             {
                 DriveStatus.Text = "Диск X: отключён";
                 DriveBadge.Background = System.Windows.Media.Brushes.MistyRose;
@@ -228,6 +234,97 @@ public partial class MainWindow : Window
             _searchGate.Release();
         }
     }
+
+    private async Task RunDemoRuUaAsync(string query)
+    {
+        SearchButton.IsEnabled = false;
+        ClearButton.IsEnabled = false;
+        QueryBox.IsEnabled = false;
+        SearchModeBox.IsEnabled = false;
+        ProgressPanel.Visibility = Visibility.Visible;
+        MarqueeProgress.Visibility = Visibility.Collapsed;
+        SearchProgressBar.Value = 0;
+        ProgressPercent.Text = "0%";
+        ProgressMessage.Text = "Сопоставляю демо-варианты RU/UA…";
+        Results.Clear();
+        CountStatus.Text = "";
+
+        var demoRecords = new[]
+        {
+            ("Иваненко", "ПБ · демо"),
+            ("Іваненко", "ЦВК · демо"),
+            ("Семёнов", "ПБ · демо"),
+            ("Семенов", "ЦВК · демо"),
+            ("Ковалёв", "ПБ · демо"),
+            ("Ковалев", "ЦВК · демо")
+        };
+
+        try
+        {
+            var normalizedQuery = NormalizeDemoSurname(query);
+            for (var i = 0; i < demoRecords.Length; i++)
+            {
+                await Task.Delay(80);
+                var percent = (i + 1) * 100.0 / demoRecords.Length;
+                SearchProgressBar.Value = percent;
+                ProgressPercent.Text = Math.Round(percent).ToString("0") + "%";
+                ProgressMessage.Text = "Проверяю искусственную запись " + (i + 1) + " из " + demoRecords.Length;
+            }
+
+            if (normalizedQuery.Length >= 3)
+            {
+                foreach (var item in demoRecords)
+                {
+                    var normalizedSurname = NormalizeDemoSurname(item.Item1);
+                    if (!normalizedSurname.Contains(normalizedQuery, StringComparison.Ordinal) &&
+                        !normalizedQuery.Contains(normalizedSurname, StringComparison.Ordinal))
+                        continue;
+
+                    Results.Add(new SearchResult
+                    {
+                        Title = item.Item1,
+                        Source = item.Item2,
+                        FieldCount = 1,
+                        FieldsText = "Фамилия: " + item.Item1 + Environment.NewLine +
+                                     "Источник: " + item.Item2 + Environment.NewLine +
+                                     "Совпадение: нормализованная форма RU/UA"
+                    });
+                }
+            }
+
+            ProgressMessage.Text = "Демо-поиск завершён";
+            CountStatus.Text = Results.Count + " совпадений";
+            FooterStatus.Text = Results.Count == 0
+                ? "В шести искусственных записях совпадений нет. Попробуйте Иваненко, Семёнов или Ковалёв."
+                : "Найдено в демонстрационных данных. Подключённые папки не читались.";
+        }
+        finally
+        {
+            SearchButton.IsEnabled = true;
+            ClearButton.IsEnabled = true;
+            QueryBox.IsEnabled = true;
+            SearchModeBox.IsEnabled = true;
+        }
+    }
+
+    private static string NormalizeDemoSurname(string value)
+    {
+        var normalized = new StringBuilder();
+        foreach (var character in value.ToLowerInvariant())
+        {
+            var mapped = character switch
+            {
+                'ё' or 'є' => 'е',
+                'і' or 'ы' or 'ї' => 'и',
+                'ґ' => 'г',
+                'ъ' or 'ь' or '\'' or 'ʼ' => '\0',
+                _ => character
+            };
+            if (mapped != '\0' && char.IsLetter(mapped))
+                normalized.Append(mapped);
+        }
+        return normalized.ToString();
+    }
 }
 
 public sealed class SourceOption
@@ -282,7 +379,8 @@ public enum SearchMode
     MiddleName,
     BirthDate,
     TaxId,
-    Phone
+    Phone,
+    DemoRuUa
 }
 
 internal static class ExportIndexer
