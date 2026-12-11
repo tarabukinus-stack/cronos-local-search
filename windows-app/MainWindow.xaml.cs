@@ -185,7 +185,7 @@ public partial class MainWindow : Window
         });
         try
         {
-            var outcome = await Task.Run(() => ExportIndexer.Search(ExportDirectory, query, selected, (SearchModeBox.SelectedIndex switch
+            var selectedMode = SearchModeBox.SelectedIndex switch
             {
                 1 => SearchMode.Surname,
                 2 => SearchMode.FirstName,
@@ -194,7 +194,9 @@ public partial class MainWindow : Window
                 5 => SearchMode.TaxId,
                 6 => SearchMode.Phone,
                 _ => SearchMode.All
-            }), searchProgress));
+            };
+            var outcome = await Task.Run(() =>
+                ExportIndexer.Search(ExportDirectory, query, selected, selectedMode, searchProgress));
             Results.Clear();
             foreach (var result in outcome.Results)
                 Results.Add(result);
