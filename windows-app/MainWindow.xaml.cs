@@ -7,6 +7,8 @@ using System.Windows;
 using System.Windows.Input;
 using Microsoft.Data.Sqlite;
 using Microsoft.Win32;
+using Microsoft.VisualBasic.FileIO;
+using ExcelDataReader;
 
 namespace CronosLocalSearch;
 
@@ -37,7 +39,7 @@ public partial class MainWindow : Window
             }
 
             Directory.CreateDirectory(ExportDirectory);
-            var paths = await Task.Run(() => ExportIndexer.ListTextFiles(ExportDirectory));
+            var paths = await Task.Run(() => ExportIndexer.ListDataFiles(ExportDirectory));
             Sources.Clear();
             foreach (var path in paths)
             {
@@ -197,7 +199,7 @@ internal static class ExportIndexer
     private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = false };
     private static readonly Regex Tokens = new(@"[\p{L}\p{N}_]+", RegexOptions.Compiled);
 
-    public static List<string> ListTextFiles(string root)
+    public static List<string> ListDataFiles(string root)
     {
         var files = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         if (Directory.Exists(root))
@@ -208,8 +210,11 @@ internal static class ExportIndexer
                 IgnoreInaccessible = true,
                 AttributesToSkip = FileAttributes.ReparsePoint
             };
-            foreach (var path in Directory.EnumerateFiles(root, "*.txt", options).Take(5000))
-                files.Add(Path.GetFullPath(path));
+            foreach (var extension in new[] { ".txt", ".csv", ".xls", ".xlsx" })
+            {
+                foreach (var path in Directory.EnumerateFiles(root, "*" + extension, options).Take(5000))
+                    files.Add(Path.GetFullPath(path));
+            }
         }
 
         var configPath = Path.Combine(root, ".connected-exports.json");
@@ -220,7 +225,7 @@ internal static class ExportIndexer
                 var connected = JsonSerializer.Deserialize<List<string>>(File.ReadAllText(configPath)) ?? new();
                 foreach (var path in connected)
                 {
-                    if (File.Exists(path) && Path.GetExtension(path).Equals(".txt", StringComparison.OrdinalIgnoreCase) && IsOnXDrive(path))
+                    if (File.Exists(path) && IsSupportedExport(path) && IsOnXDrive(path))
                         files.Add(Path.GetFullPath(path));
                 }
             }
@@ -245,8 +250,8 @@ internal static class ExportIndexer
         foreach (var path in paths)
         {
             var fullPath = Path.GetFullPath(path);
-            if (!fullPath.EndsWith(".txt", StringComparison.OrdinalIgnoreCase))
-                throw new InvalidOperationException("Подключать можно только текстовые выгрузки .txt.");
+            if (!IsSupportedExport(fullPath))
+                throw new InvalidOperationException("Поддерживаются выгрузки .txt, .csv, .xls и .xlsx.");
             if (!File.Exists(fullPath))
                 throw new FileNotFoundException("Файл выгрузки не найден.", fullPath);
             if (!IsOnXDrive(fullPath))
@@ -258,6 +263,15 @@ internal static class ExportIndexer
         File.WriteAllText(configPath,
             JsonSerializer.Serialize(connected, JsonOptions),
             new UTF8Encoding(false));
+    }
+
+    private static bool IsSupportedExport(string path)
+    {
+        var extension = Path.GetExtension(path);
+        return extension.Equals(".txt", StringComparison.OrdinalIgnoreCase) ||
+               extension.Equals(".csv", StringComparison.OrdinalIgnoreCase) ||
+               extension.Equals(".xls", StringComparison.OrdinalIgnoreCase) ||
+               extension.Equals(".xlsx", StringComparison.OrdinalIgnoreCase);
     }
 
     private static bool IsOnXDrive(string path) =>
@@ -299,7 +313,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS search_index USING
     public static SearchOutcome Search(string root, string text, IReadOnlyCollection<string> selectedSources)
     {
         Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
-        var files = ListTextFiles(root);
+        var files = ListDataFiles(root);
         if (files.Count == 0)
             throw new InvalidOperationException("В папке exports нет текстовых файлов .txt.");
 
@@ -448,6 +462,85 @@ CREATE VIRTUAL TABLE IF NOT EXISTS search_index USING
     }
 
     private static IEnumerable<Dictionary<string, string>> ParseFile(string path)
+    {
+        var extension = Path.GetExtension(path).ToLowerInvariant();
+        if (extension is ".xls" or ".xlsx")
+        {
+            foreach (var row in ParseWorkbook(path))
+                yield return row;
+            yield break;
+        }
+        if (extension == ".csv")
+        {
+            foreach (var row in ParseDelimitedText(path))
+                yield return row;
+            yield break;
+        }
+        foreach (var row in ParseTextFile(path))
+            yield return row;
+    }
+
+    private static IEnumerable<Dictionary<string, string>> ParseWorkbook(string path)
+    {
+        using var stream = File.OpenRead(path);
+        using var workbook = ExcelReaderFactory.CreateReader(stream);
+        do
+        {
+            if (!workbook.Read())
+                continue;
+            var headers = new string[workbook.FieldCount];
+            for (var i = 0; i < headers.Length; i++)
+                headers[i] = workbook.GetValue(i)?.ToString()?.Trim() ?? "";
+
+            while (workbook.Read())
+            {
+                var fields = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                for (var i = 0; i < Math.Min(headers.Length, workbook.FieldCount); i++)
+                {
+                    if (headers[i].Length == 0)
+                        continue;
+                    var value = workbook.GetValue(i)?.ToString()?.Trim() ?? "";
+                    if (value.Length > 0)
+                        fields[headers[i]] = value;
+                }
+                if (fields.Count > 0)
+                    yield return fields;
+            }
+        } while (workbook.NextResult());
+    }
+
+    private static IEnumerable<Dictionary<string, string>> ParseDelimitedText(string path)
+    {
+        using var sniff = OpenText(path);
+        var firstLine = sniff.ReadLine() ?? "";
+        var delimiters = new[] { ',', ';', Convert.ToChar(9), '|' };
+        var delimiter = delimiters.OrderByDescending(d => firstLine.Count(c => c == d)).First();
+        using var parser = new TextFieldParser(OpenText(path))
+        {
+            TextFieldType = FieldType.Delimited,
+            HasFieldsEnclosedInQuotes = true
+        };
+        parser.SetDelimiters(delimiter.ToString());
+        var headers = parser.ReadFields();
+        if (headers is null || headers.Length < 2)
+            yield break;
+        string[]? values;
+        while (!parser.EndOfData && (values = parser.ReadFields()) is not null)
+        {
+            var fields = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            for (var i = 0; i < Math.Min(headers.Length, values.Length); i++)
+            {
+                var label = headers[i]?.Trim() ?? "";
+                var value = values[i]?.Trim() ?? "";
+                if (label.Length > 0 && value.Length > 0)
+                    fields[label] = value;
+            }
+            if (fields.Count > 0)
+                yield return fields;
+        }
+    }
+
+    private static IEnumerable<Dictionary<string, string>> ParseTextFile(string path)
     {
         using var reader = OpenText(path);
         string? firstLine;
