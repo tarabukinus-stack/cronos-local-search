@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#f4f6f8">
+<title>Local Index — поиск</title>
+<style>
+:root{--bg:#f4f6f8;--paper:#fff;--ink:#17212f;--muted:#718096;--line:#e6ebf0;--blue:#3767e8;--blue2:#edf2ff;--green:#168a68;--shadow:0 14px 42px rgba(26,42,68,.07);font-family:Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);min-height:100vh}
+button,input{font:inherit}button{cursor:pointer}
+.topbar{height:72px;background:#fff;border-bottom:1px solid var(--line);display:flex;align-items:center;justify-content:space-between;padding:0 34px;position:sticky;top:0;z-index:3}
+.brand{display:flex;align-items:center;gap:12px;font-weight:750;letter-spacing:-.03em;font-size:18px}.logo{width:36px;height:36px;border-radius:12px;background:linear-gradient(145deg,#547ef4,#3159d2);display:grid;place-items:center;color:white;box-shadow:0 5px 14px #3864df44}
+.topright{display:flex;align-items:center;gap:18px;color:var(--muted);font-size:13px}.local-pill{display:flex;align-items:center;gap:8px;border:1px solid #d7eee6;background:#f1fbf7;color:#187453;padding:8px 12px;border-radius:99px;font-weight:650}.dot{width:7px;height:7px;border-radius:50%;background:#26a477}
+.layout{max-width:1260px;margin:34px auto;padding:0 28px;display:grid;grid-template-columns:258px minmax(0,1fr);gap:26px}
+.sidebar{background:var(--paper);border:1px solid var(--line);border-radius:18px;padding:22px;height:max-content;box-shadow:0 5px 22px #1b2a3b05}
+.sidehead{font-size:11px;text-transform:uppercase;letter-spacing:.12em;color:#91a0b2;font-weight:750;margin:2px 0 16px}.source{display:flex;align-items:center;gap:10px;padding:10px 0;font-size:13px;color:#39475a}.source input{accent-color:var(--blue);width:15px;height:15px;margin:0}.count{margin-left:auto;font-size:11px;color:#a1acba}
+.side-sep{border:0;border-top:1px solid var(--line);margin:18px 0}.filter-note{font-size:12px;line-height:1.55;color:var(--muted)}.syncrow{display:flex;align-items:center;gap:9px;font-size:12px;color:#68788c;margin-top:13px}.syncicon{width:26px;height:26px;border:1px solid var(--line);border-radius:8px;display:grid;place-items:center;color:#52647b}
+.main{min-width:0}.eyebrow{font-size:12px;color:var(--blue);font-weight:750;letter-spacing:.1em;text-transform:uppercase;margin:6px 0 9px}.title{font-size:34px;letter-spacing:-.045em;line-height:1.12;margin:0 0 10px}.subtitle{margin:0;color:var(--muted);font-size:14px}
+.searchbox{margin-top:25px;background:#fff;border:1px solid var(--line);border-radius:18px;padding:18px;box-shadow:var(--shadow)}
+.searchbar{height:58px;border:1px solid #dce3eb;border-radius:13px;display:flex;align-items:center;padding:0 7px 0 16px;gap:12px;transition:.15s}.searchbar:focus-within{border-color:#9db5ff;box-shadow:0 0 0 4px #3767e814}.searchbar svg{flex:none;color:#8997aa}.searchbar input{border:0;outline:0;flex:1;min-width:0;color:var(--ink);font-size:15px}.searchbar input::placeholder{color:#9ba6b5}.primary{height:44px;border:0;border-radius:10px;padding:0 19px;background:var(--blue);color:white;font-weight:700;font-size:13px;box-shadow:0 5px 12px #3767e82e}.primary:hover{background:#2858da}
+.advanced{display:flex;align-items:center;gap:10px;margin-top:13px}.small-input{border:1px solid var(--line);border-radius:9px;padding:9px 11px;min-width:0;font-size:12px;color:#46566a;background:#fff}.small-input::placeholder{color:#9aa7b6}.hint{margin-left:auto;font-size:11px;color:#9aa6b4}
+.notice{display:flex;gap:11px;align-items:flex-start;background:#f5f8ff;border:1px solid #e2eaff;border-radius:13px;padding:13px 15px;margin-top:16px;color:#52627c;font-size:12px;line-height:1.55}.notice-icon{color:var(--blue);font-weight:800}
+.results-head{display:flex;align-items:center;justify-content:space-between;margin:28px 2px 13px}.results-title{font-size:16px;font-weight:750}.results-meta{font-size:12px;color:#96a2b1}.result-list{display:grid;gap:12px}
+.card{background:#fff;border:1px solid var(--line);border-radius:16px;padding:18px 20px;box-shadow:0 5px 20px #1b2a3b04}.cardtop{display:flex;align-items:center;gap:11px}.avatar{width:38px;height:38px;border-radius:12px;background:#eaf0ff;color:#4569ce;display:grid;place-items:center;font-weight:800;font-size:13px}.person-name{font-weight:750;font-size:15px}.person-sub{color:#8794a5;font-size:12px;margin-top:3px}.source-tag{margin-left:auto;border:1px solid #e2e9f2;background:#f8fafc;color:#65758b;border-radius:99px;padding:6px 10px;font-size:11px;font-weight:650}.fields{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:13px 20px;margin-top:18px;padding-top:15px;border-top:1px solid #eef1f4}.field-label{font-size:10px;color:#98a4b3;text-transform:uppercase;letter-spacing:.07em;margin-bottom:4px}.field-value{font-size:12px;color:#354458;overflow-wrap:anywhere}.empty{background:#fff;border:1px dashed #d8e0e9;border-radius:17px;min-height:208px;display:grid;place-items:center;text-align:center;padding:30px}.empty-icon{width:46px;height:46px;border-radius:15px;background:#f0f4fb;color:#7990b7;display:grid;place-items:center;margin:0 auto 12px}.empty strong{font-size:14px}.empty p{max-width:360px;margin:7px auto 0;color:#8996a7;font-size:12px;line-height:1.6}
+.toast{position:fixed;bottom:24px;left:50%;transform:translate(-50%,20px);opacity:0;pointer-events:none;background:#17212f;color:#fff;padding:12px 17px;border-radius:11px;font-size:13px;box-shadow:var(--shadow);transition:.2s;z-index:5}.toast.show{opacity:1;transform:translate(-50%,0)}
+footer{max-width:1260px;margin:0 auto;padding:0 28px 28px;color:#a0aaba;font-size:11px;display:flex;justify-content:space-between}
+@media(max-width:850px){.layout{grid-template-columns:1fr;margin-top:22px}.sidebar{order:2}.main{order:1}.topbar{padding:0 18px}.topright span:not(.local-pill){display:none}.title{font-size:29px}}
+@media(max-width:560px){.layout{padding:0 14px}.topbar{height:62px;padding:0 14px}.topright{gap:0}.local-pill{font-size:11px;padding:7px 9px}.searchbox{padding:12px}.searchbar{height:auto;min-height:54px;flex-wrap:wrap;padding:8px}.searchbar input{min-width:calc(100% - 48px);height:35px}.searchbar .primary{width:100%}.advanced{flex-wrap:wrap}.small-input{flex:1}.hint{width:100%;margin:0}.fields{grid-template-columns:repeat(2,minmax(0,1fr))}.source{padding:8px 0}footer{padding:0 14px 20px;display:block}.results-head{align-items:flex-start;gap:8px;flex-direction:column}}
+</style>
+</head>
+<body>
+<header class="topbar">
+  <div class="brand"><div class="logo" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none"><path d="M4 7.5A3.5 3.5 0 0 1 7.5 4H20M20 4l-3-3M20 4l-3 3M20 16.5a3.5 3.5 0 0 1-3.5 3.5H4m0 0 3 3m-3-3 3-3" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></div>Local Index</div>
+  <div class="topright"><span>Локальная система поиска</span><div class="local-pill"><i class="dot"></i><span id="statusText">Данные остаются на устройстве</span></div></div>
+</header>
+<div class="layout">
+  <aside class="sidebar">
+    <div class="sidehead">Источники поиска</div>
+    <div id="sources">
+      <label class="source"><input type="checkbox" value="source_1" checked><span>Источник 01</span><span class="count">—</span></label>
+      <label class="source"><input type="checkbox" value="source_2" checked><span>Источник 02</span><span class="count">—</span></label>
+      <label class="source"><input type="checkbox" value="source_3" checked><span>Источник 03</span><span class="count">—</span></label>
+      <label class="source"><input type="checkbox" value="source_4" checked><span>Источник 04</span><span class="count">—</span></label>
+      <label class="source"><input type="checkbox" value="source_5" checked><span>Источник 05</span><span class="count">—</span></label>
+      <label class="source"><input type="checkbox" value="source_6" checked><span>Источник 06</span><span class="count">—</span></label>
+    </div>
+    <hr class="side-sep">
+    <div class="sidehead">Словари</div>
+    <div class="filter-note">Подключаются локально для расшифровки кодов и приведения вариантов написания к единому виду.</div>
+    <div class="syncrow"><span class="syncicon">↻</span><span>Синхронизация вручную</span></div>
+  </aside>
+  <main class="main">
+    <div class="eyebrow">Единый поиск</div>
+    <h1 class="title">Найти запись<br>во всех источниках</h1>
+    <p class="subtitle">Введите известные данные — результаты появятся отдельными карточками с указанием базы.</p>
+    <section class="searchbox">
+      <form id="searchForm">
+        <div class="searchbar">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="11" cy="11" r="7" stroke="currentColor" stroke-width="1.8"/><path d="m16.2 16.2 4.3 4.3" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+          <input id="query" autocomplete="off" placeholder="ФИО, идентификатор, телефон или номер документа" aria-label="Поисковый запрос">
+          <button class="primary" type="submit">Искать</button>
+        </div>
+        <div class="advanced">
+          <input class="small-input" id="birthDate" placeholder="Дата рождения" inputmode="numeric" aria-label="Дата рождения">
+          <input class="small-input" id="region" placeholder="Область / населённый пункт" aria-label="Регион">
+          <span class="hint">Можно указать несколько признаков</span>
+        </div>
+      </form>
+      <div class="notice"><span class="notice-icon">●</span><span id="noticeText">Публичная демонстрационная страница. Для реального поиска запустите локальный модуль на компьютере с базами. Не загружайте сюда персональные данные.</span></div>
+    </section>
+    <div class="results-head"><div class="results-title">Результаты поиска</div><div class="results-meta" id="resultMeta">Ожидает запрос</div></div>
+    <section class="result-list" id="results">
+      <div class="empty"><div><div class="empty-icon"><svg width="23" height="23" viewBox="0 0 24 24" fill="none"><circle cx="10.8" cy="10.8" r="6.8" stroke="currentColor" stroke-width="1.7"/><path d="m16 16 4 4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><path d="M8 11h5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></div><strong>Здесь появятся найденные карточки</strong><p>Каждая карточка будет показывать источник и найденные поля. Сейчас это только макет интерфейса.</p></div></div>
+    </section>
+  </main>
+</div>
+<footer><span>Local Index · интерфейс поиска</span><span>Локальная обработка данных</span></footer>
+<div class="toast" id="toast" role="status"></div>
+<script>
+const isPages = location.hostname.endsWith("github.io") || location.hostname === "github.com";
+const form = document.getElementById("searchForm");
+const toast = document.getElementById("toast");
+let toastTimer;
+function showToast(message){toast.textContent=message;toast.classList.add("show");clearTimeout(toastTimer);toastTimer=setTimeout(()=>toast.classList.remove("show"),3200)}
+function esc(v){return String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))}
+function initials(name){return String(name||"").trim().split(/\s+/).slice(0,2).map(x=>x[0]||"").join("").toUpperCase()||"?"}
+function render(items){
+ const root=document.getElementById("results");
+ if(!items||!items.length){root.innerHTML='<div class="empty"><div><div class="empty-icon">⌕</div><strong>Совпадений не найдено</strong><p>Попробуйте изменить запрос или выбрать другие источники.</p></div></div>';return}
+ root.innerHTML=items.map(item=>{
+  const fields=Object.entries(item.fields||{}).filter(([,v])=>v!==null&&v!==undefined&&String(v).trim()!=="");
+  return '<article class="card"><div class="cardtop"><div class="avatar">'+esc(initials(item.title))+'</div><div><div class="person-name">'+esc(item.title||"Запись")+'</div><div class="person-sub">'+esc(item.subtitle||"Найдено совпадение")+'</div></div><span class="source-tag">'+esc(item.source||"Источник")+'</span></div><div class="fields">'+fields.map(([k,v])=>'<div><div class="field-label">'+esc(k)+'</div><div class="field-value">'+esc(v)+'</div></div>').join("")+'</div></article>'
+ }).join("");
+}
+form.addEventListener("submit",async e=>{
+ e.preventDefault();
+ if(isPages){showToast("Демо-страница: локальный поисковый модуль ещё не подключён.");return}
+ const query=document.getElementById("query").value.trim();
+ const selected=[...document.querySelectorAll("#sources input:checked")].map(x=>x.value);
+ if(!query&&!document.getElementById("birthDate").value.trim()&&!document.getElementById("region").value.trim()){showToast("Введите хотя бы один поисковый признак.");return}
+ document.getElementById("resultMeta").textContent="Идёт поиск…";
+ try{
+  const res=await fetch("/api/search",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({query,birth_date:document.getElementById("birthDate").value.trim(),region:document.getElementById("region").value.trim(),sources:selected})});
+  if(!res.ok) throw new Error("API unavailable");
+  const data=await res.json();render(data.results||[]);
+  document.getElementById("resultMeta").textContent=(data.total??(data.results||[]).length)+" результатов";
+ }catch(err){document.getElementById("resultMeta").textContent="Локальный модуль не подключён";showToast("Запустите приложение локально — поиск не отправляется на GitHub.")}
+});
+if(!isPages){
+ fetch("/api/status").then(r=>r.ok?r.json():null).then(data=>{if(data?.ready){document.getElementById("statusText").textContent="Локальная база подключена";document.getElementById("noticeText").textContent="Поиск выполняется только в локальном модуле. Файлы и запросы не отправляются в облако.";}}).catch(()=>{});
+}
+</script>
+</body>
+</html>
