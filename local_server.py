@@ -36,14 +36,19 @@ def export_files() -> list[Path]:
     return sorted(found, key=lambda item: str(item).casefold())
 
 
-def read_text(path: Path) -> str:
-    raw = path.read_bytes()
-    for encoding in ("utf-8-sig", "cp1251", "utf-16"):
+def iter_lines(path: Path):
+    with path.open("rb") as raw:
+        prefix = raw.read(65536)
+    if prefix.startswith((b"\xff\xfe", b"\xfe\xff")):
+        encoding = "utf-16"
+    else:
         try:
-            return raw.decode(encoding)
+            prefix.decode("utf-8-sig")
+            encoding = "utf-8-sig"
         except UnicodeDecodeError:
-            pass
-    return raw.decode("utf-8", errors="replace")
+            encoding = "cp1251"
+    with path.open("r", encoding=encoding, errors="replace", newline="") as stream:
+        yield from stream
 
 
 def pipe_parts(line: str) -> list[str]:
@@ -54,11 +59,11 @@ def pipe_parts(line: str) -> list[str]:
 
 
 def records_from_file(path: Path):
-    lines = [line for line in read_text(path).splitlines() if line.strip()]
-    if not lines:
+    lines = iter_lines(path)
+    first_line = next((line for line in lines if line.strip()), None)
+    if first_line is None:
         return
-
-    first = pipe_parts(lines[0])
+    first = pipe_parts(first_line)
     record_mode = (
         len(first) >= 4
         and first[0].casefold() in {"n", "№"}
@@ -67,7 +72,9 @@ def records_from_file(path: Path):
 
     if record_mode:
         current: dict[str, str] = {}
-        for line in lines[1:]:
+        for line in lines:
+            if not line.strip():
+                continue
             parts = pipe_parts(line)
             if len(parts) < 4 or not parts[0].isdigit():
                 continue
@@ -86,7 +93,9 @@ def records_from_file(path: Path):
     headers = first
     if len(headers) < 2:
         return
-    for line in lines[1:]:
+    for line in lines:
+        if not line.strip():
+            continue
         values = pipe_parts(line)
         if not values or not any(values):
             continue
@@ -134,7 +143,8 @@ def search(payload: dict) -> dict:
 
     for path in files:
         source = path.stem
-        if selected and source.casefold() not in selected:
+        source_id = str(path.relative_to(EXPORT_DIR)).replace("\\", "/")
+        if selected and source_id.casefold() not in selected:
             continue
         try:
             for fields in records_from_file(path):
@@ -149,6 +159,7 @@ def search(payload: dict) -> dict:
                         "title": record_title(fields),
                         "subtitle": f"Совпадение в источнике «{source}»",
                         "source": source,
+                        "source_id": source_id,
                         "fields": fields,
                     })
         except (OSError, UnicodeError):
@@ -158,7 +169,10 @@ def search(payload: dict) -> dict:
         "total": matched,
         "results": results,
         "truncated": matched > MAX_RESULTS,
-        "sources": [path.stem for path in files],
+        "sources": [
+            {"id": str(path.relative_to(EXPORT_DIR)).replace("\\", "/"), "name": path.stem}
+            for path in files
+        ],
     }
 
 
@@ -183,7 +197,10 @@ class Handler(BaseHTTPRequestHandler):
                 "ready": drive_connected and bool(files),
                 "drive_connected": drive_connected,
                 "export_directory": str(EXPORT_DIR),
-                "sources": [{"name": item.stem} for item in files],
+                "sources": [
+                    {"id": str(item.relative_to(EXPORT_DIR)).replace("\\", "/"), "name": item.stem}
+                    for item in files
+                ],
             })
             return
         if route in {"/", "/index.html"}:
