@@ -1,0 +1,1 @@
+The Windows build workflow downloads the MIT-licensed cronodump source at build time. See THIRD_PARTY_NOTICES.txt for its license text.
