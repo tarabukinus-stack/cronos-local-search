@@ -187,9 +187,12 @@ public partial class MainWindow : Window
         {
             var outcome = await Task.Run(() => ExportIndexer.Search(ExportDirectory, query, selected, (SearchModeBox.SelectedIndex switch
             {
-                1 => SearchMode.Name,
-                2 => SearchMode.Phone,
-                3 => SearchMode.Identifier,
+                1 => SearchMode.Surname,
+                2 => SearchMode.FirstName,
+                3 => SearchMode.MiddleName,
+                4 => SearchMode.BirthDate,
+                5 => SearchMode.TaxId,
+                6 => SearchMode.Phone,
                 _ => SearchMode.All
             }), searchProgress));
             Results.Clear();
@@ -274,9 +277,12 @@ public sealed record IndexProgress(double Percent, string Message);
 public enum SearchMode
 {
     All,
-    Name,
-    Phone,
-    Identifier
+    Surname,
+    FirstName,
+    MiddleName,
+    BirthDate,
+    TaxId,
+    Phone
 }
 
 internal static class ExportIndexer
@@ -636,65 +642,77 @@ CREATE VIRTUAL TABLE IF NOT EXISTS search_index USING
     private static Dictionary<string, string> FilterMatchedFields(
         Dictionary<string, string> fields, string[] words, SearchMode mode)
     {
-        bool IsNameField(string key)
+        static string Key(string value) => value.ToLowerInvariant().Replace('ё', 'е');
+
+        bool IsSurname(string key)
         {
-            var k = key.ToLowerInvariant();
-            return k.Contains("surname") || k.Contains("lastname") || k.Contains("middlename") ||
-                   k.Contains("firstname") || k.Contains("fio") || k.Contains("прізв") ||
-                   k.Contains("фамил") || k.Contains("фаміл") || k.Contains("имя") ||
-                   k.Contains("ім") || k.Contains("отчеств") || k.Contains("по батьков");
+            var k = Key(key);
+            return k.Contains("surname") || k.Contains("lastname") || k.Contains("прізв") ||
+                   k.Contains("фамил") || k.Contains("фаміл");
         }
 
-        bool IsPhoneField(string key)
+        bool IsFirstName(string key)
         {
-            var k = key.ToLowerInvariant();
+            var k = Key(key);
+            return k == "name" || k == "firstname" || k.Contains("first_name") ||
+                   k == "имя" || k == "ім'я" || k == "імя";
+        }
+
+        bool IsMiddleName(string key)
+        {
+            var k = Key(key);
+            return k.Contains("middlename") || k.Contains("middle_name") ||
+                   k.Contains("отчеств") || k.Contains("по батьков") || k.Contains("по-батьков");
+        }
+
+        bool IsBirthDate(string key)
+        {
+            var k = Key(key);
+            return k == "dateb" || k.Contains("birth") || k.Contains("date of birth") ||
+                   k.Contains("дата народ") || k.Contains("дата рожден") || k.Contains("датанарод");
+        }
+
+        bool IsTaxId(string key)
+        {
+            var k = Key(key);
+            return k == "inn" || k == "ipn" || k.Contains("рнокпп") || k.Contains("іпн") ||
+                   k.Contains("инн") || k.Contains("taxid") || k.Contains("tax_id");
+        }
+
+        bool IsPhone(string key)
+        {
+            var k = Key(key);
             return k.Contains("phone") || k.Contains("телефон") || k.Contains("mobile") ||
                    k.Contains("мобіл") || k == "tel" || k.Contains("номер телефона");
         }
 
-        bool IsIdentifierField(string key)
+        bool IsSelectedField(string key) => mode switch
         {
-            var k = key.ToLowerInvariant();
-            return k == "id" || k.EndsWith("id") || k.Contains("inn") || k.Contains("ipn") ||
-                   k.Contains("іпн") || k.Contains("инн") || k.Contains("рнокпп") ||
-                   k.Contains("ідентиф") || k.Contains("идентиф") || k.Contains("код");
-        }
-
-        var candidates = fields.Where(pair => mode switch
-        {
-            SearchMode.Name => IsNameField(pair.Key),
-            SearchMode.Phone => IsPhoneField(pair.Key),
-            SearchMode.Identifier => IsIdentifierField(pair.Key),
+            SearchMode.Surname => IsSurname(key),
+            SearchMode.FirstName => IsFirstName(key),
+            SearchMode.MiddleName => IsMiddleName(key),
+            SearchMode.BirthDate => IsBirthDate(key),
+            SearchMode.TaxId => IsTaxId(key),
+            SearchMode.Phone => IsPhone(key),
             _ => true
-        }).ToArray();
+        };
 
+        var candidates = fields.Where(pair => IsSelectedField(pair.Key)).ToArray();
         if (candidates.Length == 0)
             return new Dictionary<string, string>();
 
-        static string Normalize(string value) =>
-            value.ToLowerInvariant().Replace('ё', 'е');
+        static string Normalize(string value) => value.ToLowerInvariant().Replace('ё', 'е');
 
         if (mode == SearchMode.Phone)
         {
-            var queryDigits = string.Concat(words).Where(char.IsDigit).ToArray();
-            if (queryDigits.Length == 0)
+            var query = new string(string.Concat(words).Where(char.IsDigit).ToArray());
+            if (query.Length == 0)
                 return new Dictionary<string, string>();
-            var query = new string(queryDigits);
             return candidates.Where(pair =>
             {
-                var valueDigits = new string(pair.Value.Where(char.IsDigit).ToArray());
-                return valueDigits.Contains(query, StringComparison.Ordinal);
+                var digits = new string(pair.Value.Where(char.IsDigit).ToArray());
+                return digits.Contains(query, StringComparison.Ordinal);
             }).ToDictionary(pair => pair.Key, pair => pair.Value);
-        }
-
-        if (mode == SearchMode.Name)
-        {
-            var combined = Normalize(string.Join(" ", candidates.Select(pair => pair.Value)));
-            if (!words.All(word => combined.Contains(Normalize(word), StringComparison.Ordinal)))
-                return new Dictionary<string, string>();
-            return candidates.Where(pair => words.Any(word =>
-                    Normalize(pair.Value).Contains(Normalize(word), StringComparison.Ordinal)))
-                .ToDictionary(pair => pair.Key, pair => pair.Value);
         }
 
         if (mode == SearchMode.All)
@@ -707,9 +725,10 @@ CREATE VIRTUAL TABLE IF NOT EXISTS search_index USING
                 .ToDictionary(pair => pair.Key, pair => pair.Value);
         }
 
-        return candidates.Where(pair => words.All(word =>
+        var matching = candidates.Where(pair => words.All(word =>
                 Normalize(pair.Value).Contains(Normalize(word), StringComparison.Ordinal)))
             .ToDictionary(pair => pair.Key, pair => pair.Value);
+        return matching;
     }
 
     private static void RefreshIndex(SqliteConnection connection, string root, List<string> files,
