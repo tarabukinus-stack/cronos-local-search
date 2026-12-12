@@ -3,11 +3,47 @@ const { fieldKey, CONNECTIONS } = require("./bank-schema.cjs");
 
 const normalize = (value) => String(value ?? "").normalize("NFKC").toLocaleLowerCase("ru").trim();
 
+const APPLICATION_ID = 0x43524453;
+
 class SearchStore {
   constructor(filename) {
     this.db = new DatabaseSync(filename);
+    try {
+      this.initialize();
+    } catch (error) {
+      this.db.close();
+      throw error;
+    }
+  }
+
+  initialize() {
+    const { application_id: applicationId } = this.db.prepare("PRAGMA application_id").get();
+    const nonempty = this.db.prepare("SELECT 1 FROM sqlite_schema LIMIT 1").get();
+    if (applicationId !== APPLICATION_ID && (applicationId !== 0 || nonempty)) {
+      throw new Error("Файл индекса занят другой базой SQLite.");
+    }
+    this.db.exec("PRAGMA foreign_keys=ON; PRAGMA cache_size=-16384; PRAGMA busy_timeout=5000;");
+
+    if (!nonempty) {
+      this.db.exec("BEGIN");
+      try {
+        this.createSchema();
+        this.db.exec("PRAGMA application_id=" + APPLICATION_ID + "; COMMIT");
+      } catch (error) {
+        this.db.exec("ROLLBACK");
+        throw error;
+      }
+    }
+
+    this.indexed = Boolean(this.db.prepare("SELECT 1 FROM sqlite_schema WHERE name='lookup'").get());
+    this.addRecord = this.db.prepare("INSERT INTO records(bank,source,fields) VALUES(?,?,?)");
+    this.addField = this.db.prepare("INSERT INTO field(record,bank,source,key,value,norm) VALUES(?,?,?,?,?,?)");
+    this.addIndex = this.indexed ? this.db.prepare("INSERT INTO lookup(rowid,text) VALUES(?,?)") : null;
+  }
+
+  createSchema() {
     this.db.exec(
-      "PRAGMA foreign_keys=ON; PRAGMA cache_size=-16384;" +
+      "CREATE TABLE import_state (signature TEXT, warnings TEXT);" +
       "CREATE TABLE banks (id INTEGER PRIMARY KEY, folder TEXT UNIQUE, label TEXT);" +
       "CREATE TABLE sources (bank INTEGER REFERENCES banks(id) ON DELETE CASCADE, name TEXT, fields TEXT, PRIMARY KEY(bank,name));" +
       "CREATE TABLE records (id INTEGER PRIMARY KEY, bank INTEGER REFERENCES banks(id) ON DELETE CASCADE, source TEXT, fields TEXT);" +
@@ -18,15 +54,20 @@ class SearchStore {
     );
     try {
       this.db.exec("CREATE VIRTUAL TABLE lookup USING fts5(text, tokenize='trigram')");
-      this.indexed = true;
     } catch (error) {
       if (!/no such module|no such tokenizer/i.test(error.message)) throw error;
-      this.indexed = false;
     }
 
-    this.addRecord = this.db.prepare("INSERT INTO records(bank,source,fields) VALUES(?,?,?)");
-    this.addField = this.db.prepare("INSERT INTO field(record,bank,source,key,value,norm) VALUES(?,?,?,?,?,?)");
-    this.addIndex = this.indexed ? this.db.prepare("INSERT INTO lookup(rowid,text) VALUES(?,?)") : null;
+  }
+
+  getSnapshot(signature) {
+    const state = this.db.prepare("SELECT warnings FROM import_state WHERE signature=?").get(signature);
+    return state ? JSON.parse(state.warnings) : null;
+  }
+
+  saveSnapshot(signature, warnings) {
+    this.db.exec("DELETE FROM import_state");
+    this.db.prepare("INSERT INTO import_state VALUES(?,?)").run(signature, JSON.stringify(warnings));
   }
 
   close() {
@@ -119,13 +160,22 @@ class SearchStore {
     return { recordIndex: record.id, source: record.source, bank: record.label, fields: JSON.parse(record.fields) };
   }
 
-  search(payload, pageSize) {
+  count(payload) {
     const { from, where, params } = this.filter(payload);
-    const total = this.db.prepare("SELECT count(*) AS value FROM " + from + where).get(...params).value;
+    return this.db.prepare("SELECT count(*) AS value FROM " + from + where).get(...params).value;
+  }
+
+  pageRows(payload, limit, offset) {
+    const { from, where, params } = this.filter(payload);
+    const sql = "SELECT r.*, b.label FROM " + from + " JOIN banks b ON b.id=r.bank" + where + " ORDER BY r.id LIMIT ? OFFSET ?";
+    return this.db.prepare(sql).all(...params, limit, offset).map((record) => this.row(record));
+  }
+
+  search(payload, pageSize) {
+    const total = this.count(payload);
     const pages = Math.max(1, Math.ceil(total / pageSize));
     const page = Math.max(1, Math.min(pages, Math.trunc(Number(payload.page)) || 1));
-    const sql = "SELECT r.*, b.label FROM " + from + " JOIN banks b ON b.id=r.bank" + where + " ORDER BY r.id LIMIT ? OFFSET ?";
-    const records = this.db.prepare(sql).all(...params, pageSize, (page - 1) * pageSize).map((record) => this.row(record));
+    const records = this.pageRows(payload, pageSize, (page - 1) * pageSize);
     return { total, pages, page, records };
   }
 

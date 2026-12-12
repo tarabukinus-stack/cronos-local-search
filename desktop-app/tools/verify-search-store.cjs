@@ -110,6 +110,13 @@ async function verifyApplicationImports() {
     assert.deepEqual(opened.warnings, []);
     assert.deepEqual(opened.banks.map((bank) => bank.label), ["ПБ", "ЦВК"]);
     assert.equal(opened.recordCount, 6002);
+    const indexPath = join(bankOne, "CronosDesk.index.sqlite");
+    const indexBefore = (await fs.stat(indexPath, { bigint: true })).mtimeNs;
+    assert((await fs.stat(join(bankTwo, "CronosDesk.index.sqlite"))).isFile());
+    const reopened = await handlers.get("db:open")(event);
+    assert.equal(reopened.ok, true, JSON.stringify(reopened.warnings));
+    assert.deepEqual(reopened.banks, opened.banks);
+    assert.equal((await fs.stat(indexPath, { bigint: true })).mtimeNs, indexBefore);
     assert.deepEqual(opened.tables, ["people", "Выборы"]);
 
     const bankIds = opened.banks.map((bank) => bank.id);
@@ -131,11 +138,24 @@ async function verifyApplicationImports() {
 
     const journal = await fs.readFile(join(program, "CronosDesk.log"), "utf8");
     assert.match(journal, /Индексирую 1\.txt/);
+    assert.match(journal, /Использую готовый индекс/);
     assert.match(journal, /Исключён из поиска: ПБ/);
     assert.match(journal, /Сохранён CSV/);
     assert.doesNotMatch(journal, /Спільний|Тестова/);
 
-    console.log("Application import, UTF-8 / Windows-1251, bank selection, CSV export and journal passed");
+    callbacks.get("will-quit")();
+    const persisted = new SearchStore(indexPath);
+    try {
+      assert.equal(persisted.search({ query: "Спільний" }, 80).total, 1);
+    } finally {
+      persisted.close();
+    }
+    await fs.appendFile(join(bankOne, "1.txt"), "\n90001|ПісляЗміни|Тест");
+    const rebuilt = await handlers.get("db:open")(event);
+    assert.equal(rebuilt.ok, true, JSON.stringify(rebuilt.warnings));
+    assert.equal(rebuilt.recordCount, 6003);
+    assert.equal(handlers.get("db:search")(event, { query: "ПісляЗміни" }).total, 1);
+    console.log("Per-bank index survives closing, is reused and rebuilds after source file changes");
   } finally {
     try {
       callbacks.get("will-quit")?.();
@@ -164,6 +184,8 @@ async function verifyDemoBanks() {
   const handlers = new Map();
   let close;
   try {
+    const demoCopy = join(directory, "banks");
+    await fs.cp(demo, demoCopy, { recursive: true });
     process.env.PORTABLE_EXECUTABLE_DIR = directory;
     delete require.cache[mainModule];
     Module._load = function load(request, parent, isMain) {
@@ -174,7 +196,7 @@ async function verifyDemoBanks() {
           on: (name, callback) => { if (name === "will-quit") close = callback; }
         },
         ipcMain: { handle: (name, handler) => handlers.set(name, handler) },
-        dialog: { showOpenDialog: async () => ({ filePaths: [join(demo, "ПБ"), join(demo, "ЦВК")] }) }
+        dialog: { showOpenDialog: async () => ({ filePaths: [join(demoCopy, "ПБ"), join(demoCopy, "ЦВК")] }) }
       };
     };
     try {

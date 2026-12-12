@@ -1,7 +1,7 @@
 const { app, BrowserWindow, dialog, ipcMain } = require("electron");
 const path = require("node:path");
 const fs = require("node:fs/promises");
-const { appendFileSync, createReadStream, createWriteStream, rmSync } = require("node:fs");
+const { appendFileSync, createReadStream, createWriteStream } = require("node:fs");
 const os = require("node:os");
 const { spawn } = require("node:child_process");
 const { pipeline } = require("node:stream/promises");
@@ -11,8 +11,8 @@ const { tableName } = require("./bank-schema.cjs");
 const { SearchStore } = require("./search-store.cjs");
 
 let win;
-let store;
-let indexDirectory;
+const banks = new Map();
+const INDEX_FILENAME = "CronosDesk.index.sqlite";
 let busy = false;
 const programDirectory = process.env.PORTABLE_EXECUTABLE_DIR || (app.isPackaged ? path.dirname(process.execPath) : __dirname);
 const logPath = path.join(programDirectory, "CronosDesk.log");
@@ -89,18 +89,38 @@ async function runConverter(args, timeoutMs = 20 * 60 * 1000) {
 
 
 
-async function getStore() {
-  if (store) return store;
-  indexDirectory = await fs.mkdtemp(path.join(os.tmpdir(), "cronosdesk-index-"));
-  try {
-    store = new SearchStore(path.join(indexDirectory, "records.sqlite"));
-    log("INFO", store.indexed ? "Локальный полнотекстовый индекс создан." : "SQLite не поддерживает FTS5. Поиск будет выполняться сканированием.");
-    return store;
-  } catch (error) {
-    await fs.rm(indexDirectory, { recursive: true, force: true });
-    indexDirectory = undefined;
-    throw error;
+const isTextExport = (name) => /\.(txt|csv|tsv)$/i.test(name) || /^[1-578]$/.test(name);
+
+async function readBankInputs(folder) {
+  const entries = await fs.readdir(folder, { withFileTypes: true });
+  const files = entries.filter((entry) => entry.isFile()).map((entry) => entry.name).sort();
+  const sources = files.filter((name) => isTextExport(name) || /^cro(bank|index|stru)\.(dat|tad)$/i.test(name));
+  const fingerprints = await Promise.all(sources.map(async (name) => {
+    const stats = await fs.stat(path.join(folder, name), { bigint: true });
+    return [name, String(stats.size), String(stats.mtimeNs), String(stats.ctimeNs)];
+  }));
+  return { files, signature: JSON.stringify([1, fingerprints]) };
+}
+
+function describeBanks() {
+  const all = { banks: [], catalog: [], recordCount: 0, tableCount: 0 };
+  for (const bank of banks.values()) {
+    const info = bank.store.describe();
+    all.banks.push({ id: bank.id, label: bank.label });
+    all.catalog.push(...info.catalog.map((item) => ({ ...item, bank: bank.id })));
+    all.recordCount += info.recordCount;
+    all.tableCount += info.tableCount;
   }
+  return { ...all, tables: [...new Set(all.catalog.map((item) => item.name))] };
+}
+
+function enabledBanks(payload) {
+  const ids = Array.isArray(payload.banks) ? new Set(payload.banks) : null;
+  return [...banks.values()].filter((bank) => !ids || ids.has(bank.id));
+}
+
+function bankRow(bank, row) {
+  return { ...row, bankId: bank.id, bank: bank.label };
 }
 
 async function textEncoding(filename) {
@@ -198,19 +218,46 @@ async function verifyBankFiles(folder, files) {
   }
 }
 
-async function importFolder(database, folder, event) {
+async function importFolder(folder, event) {
   const absolute = await fs.realpath(folder);
-  const entries = await fs.readdir(absolute, { withFileTypes: true });
-  const files = entries.filter((entry) => entry.isFile()).map((entry) => entry.name);
-  const texts = files.filter((name) => /\.(txt|csv|tsv)$/i.test(name) || /^[1-578]$/.test(name));
+  const key = process.platform === "win32" ? absolute.toLowerCase() : absolute;
+  const { files, signature } = await readBankInputs(absolute);
+  const texts = files.filter(isTextExport);
   const hasBank = files.some((file) => file.toLowerCase() === "crobank.dat");
   const label = path.basename(absolute) || absolute;
   const warnings = [];
+  if (!hasBank && !texts.length) throw new Error("В папке нет распознанных файлов банка или текстовых выгрузок.");
+
+  const indexFile = path.join(absolute, INDEX_FILENAME);
+  try {
+    const existing = await fs.lstat(indexFile);
+    if (!existing.isFile() || existing.isSymbolicLink()) throw new Error(INDEX_FILENAME + " должен быть обычным файлом.");
+  } catch (error) {
+    if (error.code !== "ENOENT") throw error;
+  }
+
+  const existingBank = banks.get(key);
+  let database;
+  let openBank = false;
   let tempRoot;
   let converted = false;
   let importDirectory = absolute;
   let importFiles = texts;
   try {
+    try {
+      database = existingBank?.store ?? new SearchStore(indexFile);
+    } catch (error) {
+      throw new Error("Не удалось открыть индекс в папке банка: " + (error.message || error));
+    }
+    const snapshot = database.getSnapshot(signature);
+    if (snapshot) {
+      status(event, "Использую готовый индекс · " + label);
+      banks.set(key, existingBank ?? { id: banks.size + 1, label, store: database });
+      openBank = true;
+      return snapshot;
+    }
+
+    status(event, "Строю индекс в папке банка · " + label);
     if (hasBank) {
       try {
         await verifyBankFiles(absolute, files);
@@ -230,7 +277,8 @@ async function importFolder(database, folder, event) {
     }
     if (!importFiles.length) throw new Error("В папке нет распознанных файлов банка или текстовых выгрузок.");
 
-    const bank = database.startBank(process.platform === "win32" ? absolute.toLowerCase() : absolute, label);
+    const storedBank = database.db.prepare("SELECT folder FROM banks ORDER BY id LIMIT 1").get();
+    const bank = database.startBank(storedBank?.folder ?? key, label);
     try {
       let loaded = 0;
       for (const file of importFiles) {
@@ -246,14 +294,21 @@ async function importFolder(database, folder, event) {
         }
       }
       if (!loaded) throw new Error(warnings.join("\n") || "Не удалось импортировать таблицы.");
+      if ((await readBankInputs(absolute)).signature !== signature) {
+        throw new Error("Файлы банка изменились во время импорта. Подключи папку повторно.");
+      }
+      database.saveSnapshot(signature, warnings);
       database.db.exec("COMMIT");
-      log("INFO", "Банк подключён: " + label + " · файлов: " + loaded);
+      banks.set(key, existingBank ?? { id: banks.size + 1, label, store: database });
+      openBank = true;
+      log("INFO", "Банк подключён: " + label + " · индекс сохранён в " + INDEX_FILENAME + " · файлов: " + loaded);
     } catch (error) {
       database.db.exec("ROLLBACK");
       throw error;
     }
     return warnings;
   } finally {
+    if (database && !openBank && !existingBank) database.close();
     if (tempRoot) await fs.rm(tempRoot, { recursive: true, force: true }).catch(() => {});
   }
 }
@@ -267,19 +322,18 @@ ipcMain.handle("db:open", async (event) => {
       properties: ["openDirectory", "multiSelections"]
     });
     if (selected.canceled || !selected.filePaths.length) return { canceled: true };
-    const database = await getStore();
     const warnings = [];
     let connected = 0;
     for (const folder of selected.filePaths) {
       try {
-        warnings.push(...await importFolder(database, folder, event));
+        warnings.push(...await importFolder(folder, event));
         connected += 1;
       } catch (error) {
         warnings.push(path.basename(folder) + " · " + String(error.message || error).slice(-1500));
       }
     }
     for (const warning of warnings) log("WARN", warning);
-    return { ok: connected > 0, reason: "Не удалось подключить выбранные папки.", warnings, logError, ...database.describe() };
+    return { ok: connected > 0, reason: "Не удалось подключить выбранные папки.", warnings, logError, ...describeBanks() };
   } catch (error) {
     log("ERROR", error.message || error);
     return { ok: false, reason: "Ошибка подключения банка.", warnings: [String(error.message || error)], logError };
@@ -289,9 +343,26 @@ ipcMain.handle("db:open", async (event) => {
 });
 
 ipcMain.handle("db:search", (_event, payload = {}) => {
-  if (busy || !store) return { ok: false, reason: "Подключи банк и дождись окончания импорта." };
+  if (busy || !banks.size) return { ok: false, reason: "Подключи банк и дождись окончания импорта." };
   try {
-    const result = store.search(payload, 80);
+    const pageSize = 80;
+    const localPayload = { ...payload, banks: undefined };
+    const counts = enabledBanks(payload).map((bank) => ({ bank, count: bank.store.count(localPayload) }));
+    const total = counts.reduce((sum, entry) => sum + entry.count, 0);
+    const pages = Math.max(1, Math.ceil(total / pageSize));
+    const page = Math.max(1, Math.min(pages, Math.trunc(Number(payload.page)) || 1));
+    let offset = (page - 1) * pageSize;
+    const records = [];
+    for (const { bank, count } of counts) {
+      if (offset >= count) {
+        offset -= count;
+        continue;
+      }
+      records.push(...bank.store.pageRows(localPayload, pageSize - records.length, offset).map((row) => bankRow(bank, row)));
+      offset = 0;
+      if (records.length === pageSize) break;
+    }
+    const result = { total, pages, page, records };
     log("INFO", "Поиск · банков включено: " + (payload.banks?.length ?? "все") + " · результатов: " + result.total + " · страница: " + result.page);
     return { ok: true, ...result };
   } catch (error) {
@@ -301,15 +372,17 @@ ipcMain.handle("db:search", (_event, payload = {}) => {
 });
 
 ipcMain.handle("db:toggle", (_event, id, enabled) => {
-  if (!store || !Number.isSafeInteger(id)) return;
-  const bank = store.db.prepare("SELECT label FROM banks WHERE id=?").get(id);
+  if (!Number.isSafeInteger(id)) return;
+  const bank = [...banks.values()].find((item) => item.id === id);
   if (bank) log("INFO", (enabled ? "Включён в поиск: " : "Исключён из поиска: ") + bank.label);
 });
 
-ipcMain.handle("db:related", (_event, index) => {
-  if (busy || !store || !Number.isSafeInteger(index)) return [];
+ipcMain.handle("db:related", (_event, id, index) => {
+  if (busy || !Number.isSafeInteger(id) || !Number.isSafeInteger(index)) return [];
+  const bank = [...banks.values()].find((item) => item.id === id);
+  if (!bank) return [];
   try {
-    return store.related(index);
+    return bank.store.related(index).map((row) => bankRow(bank, row));
   } catch (error) {
     log("ERROR", "Связанные записи · " + (error.message || error));
     throw error;
@@ -321,7 +394,7 @@ function csvCell(value) {
 }
 
 ipcMain.handle("db:export", async (_event, payload = {}) => {
-  if (busy || !store) return { ok: false, reason: "Подключи банк и дождись окончания импорта." };
+  if (busy || !banks.size) return { ok: false, reason: "Подключи банк и дождись окончания импорта." };
   busy = true;
   try {
     const save = await dialog.showSaveDialog(win, {
@@ -330,14 +403,18 @@ ipcMain.handle("db:export", async (_event, payload = {}) => {
       filters: [{ name: "CSV", extensions: ["csv"] }]
     });
     if (save.canceled || !save.filePath) return { canceled: true };
-    const columns = store.columns(payload);
+    const selected = enabledBanks(payload);
+    const localPayload = { ...payload, banks: undefined };
+    const columns = [...new Set(selected.flatMap((bank) => bank.store.columns(localPayload)))];
     let count = 0;
     function* generate() {
       yield "\uFEFF" + ["Банк", "Таблица", ...columns].map(csvCell).join(";") + "\r\n";
-      for (const raw of store.exportRows(payload)) {
-        const row = store.row(raw);
-        yield [row.bank, row.source, ...columns.map((column) => row.fields[column])].map(csvCell).join(";") + "\r\n";
-        count += 1;
+      for (const bank of selected) {
+        for (const raw of bank.store.exportRows(localPayload)) {
+          const row = bank.store.row(raw);
+          yield [bank.label, row.source, ...columns.map((column) => row.fields[column])].map(csvCell).join(";") + "\r\n";
+          count += 1;
+        }
       }
     }
     await pipeline(generate(), createWriteStream(save.filePath, { encoding: "utf8" }));
@@ -359,8 +436,6 @@ app.on("window-all-closed", () => { if (process.platform !== "darwin") app.quit(
 app.on("activate", () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
 app.on("will-quit", () => {
   log("INFO", "Cronos Desk закрыт.");
-  if (store) store.close();
-  if (indexDirectory) {
-    try { rmSync(indexDirectory, { recursive: true, force: true }); } catch {}
-  }
+  for (const bank of banks.values()) bank.store.close();
+  banks.clear();
 });

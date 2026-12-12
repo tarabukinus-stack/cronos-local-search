@@ -148,7 +148,7 @@ async function openDetails(record) {
   relatedList.replaceChildren();
   if (!dialog.open) dialog.showModal();
   try {
-    const related = await api.related(record.recordIndex);
+    const related = await api.related(record.bankId, record.recordIndex);
     if (version !== detailVersion || !dialog.open || !related.length) return;
     relatedSection.hidden = false;
     for (const row of related) {
