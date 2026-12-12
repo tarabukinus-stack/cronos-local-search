@@ -56,3 +56,98 @@ try {
   if (store) store.close();
   rmSync(directory, { recursive: true, force: true });
 }
+
+
+async function verifyApplicationImports() {
+  const fs = require("node:fs/promises");
+  const Module = require("node:module");
+  const fixture = await fs.mkdtemp(join(tmpdir(), "cronosdesk-import-"));
+  const handlers = new Map();
+  const callbacks = new Map();
+  const previousPortableDir = process.env.PORTABLE_EXECUTABLE_DIR;
+  const originalLoad = Module._load;
+  const bankOne = join(fixture, "ПБ");
+  const bankTwo = join(fixture, "ЦВК");
+  const program = join(fixture, "Программа");
+  const exported = join(fixture, "results.csv");
+  const event = { sender: { isDestroyed: () => false, send() {} } };
+
+  try {
+    await Promise.all([bankOne, bankTwo, program].map((folder) => fs.mkdir(folder)));
+    const rows = Array.from({ length: 6000 }, (_, index) => (index + 2) + "|Другой|Пользователь");
+    await fs.writeFile(join(bankOne, "1.txt"), ["id|surname|name", "1|Спільний|Іван", ...rows].join("\r\n"));
+    const electionText = "Системный номер|Прізвище|Ім'я|Дата народження|Адреса мешкання\r\n1|Спільний|Іван|01.01.1990|Тестова\r\n";
+    const substitutions = new Map([["І", 0xb2], ["і", 0xb3]]);
+    const cp1251 = Buffer.from(Array.from(electionText, (character) => {
+      if (substitutions.has(character)) return substitutions.get(character);
+      const code = character.charCodeAt(0);
+      if (code < 128) return code;
+      if (code >= 0x410 && code <= 0x44f) return code - 0x410 + 0xc0;
+      throw new Error("Unmapped fixture character: " + character);
+    }));
+    await fs.writeFile(join(bankTwo, "1.txt"), cp1251);
+
+    process.env.PORTABLE_EXECUTABLE_DIR = program;
+    Module._load = function load(request, parent, isMain) {
+      if (request !== "electron") return originalLoad.call(this, request, parent, isMain);
+      return {
+        app: { whenReady: () => ({ then() {} }), on: (name, callback) => callbacks.set(name, callback) },
+        ipcMain: { handle: (name, handler) => handlers.set(name, handler) },
+        dialog: {
+          showOpenDialog: async () => ({ filePaths: [bankOne, bankTwo] }),
+          showSaveDialog: async () => ({ filePath: exported })
+        }
+      };
+    };
+    try {
+      require("../main.cjs");
+    } finally {
+      Module._load = originalLoad;
+    }
+
+    const opened = await handlers.get("db:open")(event);
+    assert.equal(opened.ok, true, JSON.stringify(opened.warnings));
+    assert.deepEqual(opened.warnings, []);
+    assert.deepEqual(opened.banks.map((bank) => bank.label), ["ПБ", "ЦВК"]);
+    assert.equal(opened.recordCount, 6002);
+    assert.deepEqual(opened.tables, ["people", "Выборы"]);
+
+    const bankIds = opened.banks.map((bank) => bank.id);
+    const global = handlers.get("db:search")(event, { query: "Спільний", banks: bankIds });
+    assert.equal(global.ok, true, global.reason);
+    assert.deepEqual(global.records.map((row) => row.bank), ["ПБ", "ЦВК"]);
+
+    handlers.get("db:toggle")(event, bankIds[0], false);
+    const filters = { query: "Спільний", banks: [bankIds[1]], field: "surname" };
+    const filtered = handlers.get("db:search")(event, filters);
+    assert.equal(filtered.total, 1);
+    assert.equal(filtered.records[0].fields["Адреса мешкання"], "Тестова");
+    const saved = await handlers.get("db:export")(event, filters);
+    assert.equal(saved.ok, true, saved.reason);
+    assert.equal(saved.count, 1);
+    const csv = await fs.readFile(exported, "utf8");
+    assert.match(csv, /"ЦВК";"Выборы"/);
+    assert.doesNotMatch(csv, /"ПБ";"people"/);
+
+    const journal = await fs.readFile(join(program, "CronosDesk.log"), "utf8");
+    assert.match(journal, /Индексирую 1\.txt/);
+    assert.match(journal, /Исключён из поиска: ПБ/);
+    assert.match(journal, /Сохранён CSV/);
+    assert.doesNotMatch(journal, /Спільний|Тестова/);
+
+    console.log("Application import, UTF-8 / Windows-1251, bank selection, CSV export and journal passed");
+  } finally {
+    try {
+      callbacks.get("will-quit")?.();
+    } finally {
+      if (previousPortableDir === undefined) delete process.env.PORTABLE_EXECUTABLE_DIR;
+      else process.env.PORTABLE_EXECUTABLE_DIR = previousPortableDir;
+      await fs.rm(fixture, { recursive: true, force: true });
+    }
+  }
+}
+
+verifyApplicationImports().catch((error) => {
+  console.error(error);
+  process.exitCode = 1;
+});
