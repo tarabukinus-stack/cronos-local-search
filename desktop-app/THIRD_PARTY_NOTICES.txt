@@ -1,7 +1,11 @@
-Cronos Desk includes the cronodump utility by Willem Hengeveld and Dirk Engling.
+Cronos Desk bundles cronos-extract 1.1.0.
 
-cronodump is licensed under the MIT License.
+cronos-extract is distributed under the MIT License and continues the
+alephdata/cronodump project. The MIT license and copyright notices are:
+
 Copyright (c) 2016-2023 Willem Hengeveld, Dirk Engling
+Copyright (c) 2021 Organized Crime and Corruption Reporting Project
+Copyright (c) 2026 Ben Hammersley
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
