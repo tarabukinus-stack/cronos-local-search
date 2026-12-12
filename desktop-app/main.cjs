@@ -10,6 +10,7 @@ let win;
 let records = [];
 let tableNames = [];
 let currentFolderName = "";
+let cronosInstallFolder = "";
 let lastQuery = null;
 let lastMatches = [];
 
@@ -83,7 +84,7 @@ async function readTextExport(filePath) {
   return parsed.map((row) => cleanRecord(path.basename(filePath), row));
 }
 
-async function runConverter(folder, outputDir, extraArgs = [], timeoutMs = 20 * 60 * 1000) {
+async function runConverter(args, timeoutMs = 20 * 60 * 1000) {
   const converter = app.isPackaged
     ? path.join(process.resourcesPath, "tools", "croconvert.exe")
     : path.join(__dirname, "tools", "dist", "croconvert.exe");
@@ -91,14 +92,14 @@ async function runConverter(folder, outputDir, extraArgs = [], timeoutMs = 20 * 
   try {
     await fs.access(converter);
   } catch {
-    throw new Error("Не найден локальный модуль чтения CroBank.dat. Пересобери приложение или проверь комплектность установки.");
+    throw new Error("Не найден локальный модуль чтения Cronos. Пересобери приложение или проверь комплектность установки.");
   }
 
   return await new Promise((resolve, reject) => {
-    const child = spawn(converter, [...extraArgs, "--csv", "--outputdir", outputDir, folder], { windowsHide: true });
+    const child = spawn(converter, args, { windowsHide: true });
     let stdout = "";
     let stderr = "";
-    const limit = 12000;
+    const limit = 16000;
     const timer = setTimeout(() => {
       child.kill();
       reject(new Error("Попытка чтения превысила " + Math.round(timeoutMs / 60000) + " минут и была остановлена. Проверь размер базы и свободное место на диске."));
@@ -144,11 +145,11 @@ async function readConvertedTables(outputDir) {
   return { loaded, tables };
 }
 
-async function convertCronosFolder(folder, tempRoot, event) {
+async function convertCronosFolder(folder, tempRoot, event, systemFolder = "") {
   const attempts = [
-    { key: "standard", label: "Пробую обычное чтение базы…", args: [], timeoutMs: 20 * 60 * 1000 },
-    { key: "strucrack", label: "Пробую восстановить ключ по CroStru…", args: ["--strucrack"], timeoutMs: 5 * 60 * 1000 },
-    { key: "dbcrack", label: "Пробую восстановить ключ по CroBank/CroIndex…", args: ["--dbcrack"], timeoutMs: 5 * 60 * 1000 }
+    { key: "standard", label: "Пробую обычное чтение базы…", makeArgs: (out) => ["export", "--csv", "--no-files", "-o", out, folder], timeoutMs: 20 * 60 * 1000 },
+    { key: "strucrack", label: "Пробую восстановить ключ по CroStru…", makeArgs: (out) => ["export", "--csv", "--no-files", "--crack", "strucrack", "-o", out, folder], timeoutMs: 5 * 60 * 1000 },
+    { key: "dbcrack", label: "Пробую восстановить ключ по CroBank/CroIndex…", makeArgs: (out) => ["export", "--csv", "--no-files", "--crack", "dbcrack", "-o", out, folder], timeoutMs: 5 * 60 * 1000 }
   ];
   const reports = [];
 
@@ -156,16 +157,38 @@ async function convertCronosFolder(folder, tempRoot, event) {
     status(event, attempt.label);
     const outputDir = path.join(tempRoot, attempt.key);
     try {
-      const logs = await runConverter(folder, outputDir, attempt.args, attempt.timeoutMs);
+      const logs = await runConverter(attempt.makeArgs(outputDir), attempt.timeoutMs);
       const imported = await readConvertedTables(outputDir);
       if (imported.tables.length) return { imported, logs, mode: attempt.key };
 
       const log = [logs.stderr, logs.stdout].filter(Boolean).join("\n").trim();
       reports.push(attempt.key + ": Конвертер завершился, но не нашёл таблиц."
-        + (log ? "\nВывод конвертера:\n" + log.slice(-4000) : "\nВывод конвертера пуст."));
+        + (log ? "\nВывод конвертера:\n" + log.slice(-5000) : "\nВывод конвертера пуст."));
     } catch (error) {
-      reports.push(attempt.key + ": " + String(error.message || error).slice(-4000));
+      reports.push(attempt.key + ": " + String(error.message || error).slice(-5000));
     }
+  }
+
+  if (systemFolder) {
+    status(event, "Пробую восстановить ключ по CroSys из папки Cronos…");
+    try {
+      const crack = await runConverter(["crack", "strucrack", "--sys", "--silent", systemFolder], 5 * 60 * 1000);
+      const kod = crack.stdout.trim().split(/\\s+/).at(-1);
+      if (!kod || !/^[0-9a-f]{512}$/i.test(kod)) {
+        const log = [crack.stderr, crack.stdout].filter(Boolean).join("\n").trim();
+        throw new Error(log || "CroSys не вернул полный ключ.");
+      }
+      const outputDir = path.join(tempRoot, "sys-kod");
+      const logs = await runConverter(["export", "--csv", "--no-files", "--kod", kod, "-o", outputDir, folder], 20 * 60 * 1000);
+      const imported = await readConvertedTables(outputDir);
+      if (imported.tables.length) return { imported, logs, mode: "CroSys" };
+      const log = [logs.stderr, logs.stdout].filter(Boolean).join("\n").trim();
+      reports.push("CroSys: ключ восстановлен, но конвертер не нашёл таблиц." + (log ? "\nВывод конвертера:\n" + log.slice(-5000) : ""));
+    } catch (error) {
+      reports.push("CroSys: " + String(error.message || error).slice(-5000));
+    }
+  } else {
+    reports.push("CroSys: папка программы Cronos не выбрана; укажи её кнопкой «Папка Cronos», чтобы проверить CroSys.dat.");
   }
 
   throw new Error(reports.join("\n\n"));
@@ -181,6 +204,17 @@ function makeSearch(query) {
   lastMatches = matches;
   return matches;
 }
+
+ipcMain.handle("cronos:select-install-folder", async () => {
+  const result = await dialog.showOpenDialog(win, { title: "Выбери папку программы Cronos с CroSys.dat", properties: ["openDirectory"] });
+  if (result.canceled || !result.filePaths.length) return { canceled: true };
+  const folder = result.filePaths[0];
+  const names = new Set((await fs.readdir(folder, { withFileTypes: true })).filter((entry) => entry.isFile()).map((entry) => entry.name.toLowerCase()));
+  const missing = ["crosys.dat", "crosys.tad"].filter((name) => !names.has(name));
+  if (missing.length) return { ok: false, reason: "В выбранной папке нет " + missing.join(" и ") + ". Выбери папку Cronos, где лежат файлы CroSys." };
+  cronosInstallFolder = folder;
+  return { ok: true, folderName: path.basename(folder) };
+});
 
 ipcMain.handle("db:open", async (event) => {
   const result = await dialog.showOpenDialog(win, { title: "Выбери папку базы Cronos", properties: ["openDirectory"] });
@@ -220,7 +254,7 @@ ipcMain.handle("db:open", async (event) => {
     }
     const tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cronosdesk-"));
     try {
-      const result = await convertCronosFolder(folder, tempRoot, event);
+      const result = await convertCronosFolder(folder, tempRoot, event, cronosInstallFolder);
       records = result.imported.loaded;
       tableNames = result.imported.tables;
       currentFolderName = path.basename(folder);
@@ -239,7 +273,7 @@ ipcMain.handle("db:open", async (event) => {
         ok: false,
         reason: "Не удалось прочитать CroBank.dat после трёх попыток.",
         details: String(error.message || error),
-        hint: "Проверь, что выбрана папка с оригинальными CroBank, CroIndex и CroStru (*.dat и *.tad) этой базы. Папка установки Cronos с CroSys и DLL отдельно и не заменяет файлы базы."
+        hint: "Проверь, что выбран полный комплект файлов одной базы. Для защищённой базы дополнительно нажми «Папка Cronos» и укажи папку установки с CroSys.dat и CroSys.tad."
       };
     } finally {
       await fs.rm(tempRoot, { recursive: true, force: true }).catch(() => {});
