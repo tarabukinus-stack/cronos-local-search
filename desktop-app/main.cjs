@@ -146,27 +146,17 @@ async function readConvertedTables(outputDir) {
 }
 
 async function convertCronosFolder(folder, tempRoot, event, systemFolder = "") {
-  const attempts = [
-    { key: "standard", label: "Пробую обычное чтение базы…", makeArgs: (out) => ["export", "--csv", "--no-files", "-o", out, folder], timeoutMs: 20 * 60 * 1000 },
-    { key: "strucrack", label: "Пробую восстановить ключ по CroStru…", makeArgs: (out) => ["export", "--csv", "--no-files", "--crack", "strucrack", "-o", out, folder], timeoutMs: 5 * 60 * 1000 },
-    { key: "dbcrack", label: "Пробую восстановить ключ по CroBank/CroIndex…", makeArgs: (out) => ["export", "--csv", "--no-files", "--crack", "dbcrack", "-o", out, folder], timeoutMs: 5 * 60 * 1000 }
-  ];
   const reports = [];
-
-  for (const attempt of attempts) {
-    status(event, attempt.label);
-    const outputDir = path.join(tempRoot, attempt.key);
-    try {
-      const logs = await runConverter(attempt.makeArgs(outputDir), attempt.timeoutMs);
-      const imported = await readConvertedTables(outputDir);
-      if (imported.tables.length) return { imported, logs, mode: attempt.key };
-
-      const log = [logs.stderr, logs.stdout].filter(Boolean).join("\n").trim();
-      reports.push(attempt.key + ": Конвертер завершился, но не нашёл таблиц."
-        + (log ? "\nВывод конвертера:\n" + log.slice(-5000) : "\nВывод конвертера пуст."));
-    } catch (error) {
-      reports.push(attempt.key + ": " + String(error.message || error).slice(-5000));
-    }
+  const standardDir = path.join(tempRoot, "standard");
+  status(event, "Пробую обычное чтение базы…");
+  try {
+    const logs = await runConverter(["export", "--csv", "--no-files", "-o", standardDir, folder], 20 * 60 * 1000);
+    const imported = await readConvertedTables(standardDir);
+    if (imported.tables.length) return { imported, logs, mode: "standard" };
+    const log = [logs.stderr, logs.stdout].filter(Boolean).join("\n").trim();
+    reports.push("standard: Конвертер завершился, но не нашёл таблиц." + (log ? "\nВывод конвертера:\n" + log.slice(-5000) : ""));
+  } catch (error) {
+    reports.push("standard: " + String(error.message || error).slice(-5000));
   }
 
   if (systemFolder) {
@@ -189,6 +179,24 @@ async function convertCronosFolder(folder, tempRoot, event, systemFolder = "") {
     }
   } else {
     reports.push("CroSys: папка программы Cronos не выбрана; укажи её кнопкой «Папка Cronos», чтобы проверить CroSys.dat.");
+  }
+
+  const attempts = [
+    { key: "strucrack", label: "Пробую восстановить ключ по CroStru…", args: ["export", "--csv", "--no-files", "--crack", "strucrack"], timeoutMs: 5 * 60 * 1000 },
+    { key: "dbcrack", label: "Пробую восстановить ключ по CroBank/CroIndex…", args: ["export", "--csv", "--no-files", "--crack", "dbcrack"], timeoutMs: 5 * 60 * 1000 }
+  ];
+  for (const attempt of attempts) {
+    status(event, attempt.label);
+    const outputDir = path.join(tempRoot, attempt.key);
+    try {
+      const logs = await runConverter([...attempt.args, "-o", outputDir, folder], attempt.timeoutMs);
+      const imported = await readConvertedTables(outputDir);
+      if (imported.tables.length) return { imported, logs, mode: attempt.key };
+      const log = [logs.stderr, logs.stdout].filter(Boolean).join("\n").trim();
+      reports.push(attempt.key + ": Конвертер завершился, но не нашёл таблиц." + (log ? "\nВывод конвертера:\n" + log.slice(-5000) : ""));
+    } catch (error) {
+      reports.push(attempt.key + ": " + String(error.message || error).slice(-5000));
+    }
   }
 
   throw new Error(reports.join("\n\n"));
