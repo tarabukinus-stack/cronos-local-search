@@ -16,7 +16,7 @@
     </div>
     <div class="top-actions">
       <span class="local-badge"><i></i> Данные остаются на компьютере</span>
-      <button id="openDatabase" class="button button-primary">Открыть базу</button>
+      <button id="openDatabase" class="button button-primary">Подключить банки</button>
     </div>
   </header>
 
@@ -39,7 +39,13 @@
     <section class="stats">
       <div class="stat"><span>Записей</span><strong id="recordCount">—</strong></div>
       <div class="stat"><span>Таблиц / файлов</span><strong id="tableCount">—</strong></div>
-      <div class="stat"><span>Открытая база</span><strong id="databaseName">—</strong></div>
+      <div class="stat"><span>Подключено банков</span><strong id="databaseName">—</strong></div>
+    </section>
+
+    <section id="banksPanel" class="bank-panel" hidden>
+      <h2>Подключённые банки</h2>
+      <p>Отметь банки, по которым нужно искать.</p>
+      <div id="bankList" class="bank-list"></div>
     </section>
 
     <section class="search-panel">

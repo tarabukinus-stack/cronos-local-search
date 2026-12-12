@@ -9,6 +9,8 @@ let loaded = false;
 const tableFilter = document.getElementById("tableFilter");
 const fieldFilter = document.getElementById("fieldFilter");
 let catalog = [];
+let banks = [];
+const disabledBanks = new Set();
 let activeSearch = {};
 let searchVersion = 0;
 let detailVersion = 0;
@@ -36,8 +38,13 @@ function setOptions(select, placeholder, options) {
   select.disabled = options.length === 0;
 }
 
-function updateFields() {
-  const sources = tableFilter.value ? catalog.filter((table) => table.name === tableFilter.value) : catalog;
+function enabledBankIds() {
+  return banks.filter(({ id }) => !disabledBanks.has(id)).map(({ id }) => id);
+}
+
+function updateFields(preferred = "") {
+  const enabled = new Set(enabledBankIds());
+  const sources = catalog.filter((table) => enabled.has(table.bank) && (!tableFilter.value || table.name === tableFilter.value));
   const fields = new Map();
   for (const table of sources) {
     for (const { key, label } of table.fields) {
@@ -45,6 +52,48 @@ function updateFields() {
     }
   }
   setOptions(fieldFilter, "Все поля", Array.from(fields, ([value, label]) => ({ value, label })));
+  if (fields.has(preferred)) fieldFilter.value = preferred;
+}
+
+function updateBankFilters() {
+  const selectedTable = tableFilter.value;
+  const selectedField = fieldFilter.value;
+  const ids = new Set(enabledBankIds());
+  const names = [...new Set(catalog.filter((table) => ids.has(table.bank)).map((table) => table.name))];
+  setOptions(tableFilter, "Все таблицы", names.map((name) => ({ value: name, label: name })));
+  if (names.includes(selectedTable)) tableFilter.value = selectedTable;
+  updateFields(selectedField);
+  document.getElementById("sourceNote").textContent = ids.size + " из " + banks.length + " банков включено";
+  document.getElementById("databaseName").textContent = formatCount(banks.length);
+  document.getElementById("searchButton").disabled = ids.size === 0;
+}
+
+function renderBanks() {
+  const list = document.getElementById("bankList");
+  list.replaceChildren();
+  document.getElementById("banksPanel").hidden = banks.length === 0;
+  for (const bank of banks) {
+    const label = textNode("label", "bank-toggle", "");
+    const check = document.createElement("input");
+    check.type = "checkbox";
+    check.checked = !disabledBanks.has(bank.id);
+    check.addEventListener("change", () => {
+      if (check.checked) disabledBanks.delete(bank.id);
+      else disabledBanks.add(bank.id);
+      api.toggleBank(bank.id, check.checked).catch(() => {});
+      updateBankFilters();
+      document.getElementById("exportButton").disabled = true;
+      document.getElementById("pagination").hidden = true;
+      if (enabledBankIds().length) search();
+      else {
+        ++searchVersion;
+        showEmpty("Все банки выключены", "Включи нужный банк, чтобы продолжить поиск.");
+        document.getElementById("resultSummary").textContent = "Все банки выключены.";
+      }
+    });
+    label.append(check, textNode("span", "", bank.label));
+    list.append(label);
+  }
 }
 
 function recordTitle(record) {
@@ -66,7 +115,7 @@ function renderRecord(record) {
   const fields = Object.entries(record.fields || {}).filter(([, value]) => String(value ?? "").trim() !== "");
   const firstValue = recordTitle(record);
   headline.append(textNode("div", "record-name", firstValue.slice(0, 160)));
-  headline.append(textNode("div", "record-meta", "Таблица: " + (record.source || "Источник")));
+  headline.append(textNode("div", "record-meta", "Таблица: " + (record.source || "Источник") + (record.bank ? " · " + record.bank : "")));
   head.append(icon, headline);
   const grid = textNode("div", "field-grid", "");
   fields.slice(0, 8).forEach(([label, value]) => {
@@ -84,7 +133,7 @@ async function openDetails(record) {
   const version = ++detailVersion;
   const dialog = document.getElementById("recordDialog");
   document.getElementById("dialogTitle").textContent = recordTitle(record);
-  document.getElementById("dialogSource").textContent = "Таблица: " + (record.source || "Источник");
+  document.getElementById("dialogSource").textContent = "Таблица: " + (record.source || "Источник") + (record.bank ? " · " + record.bank : "");
   const fieldsNode = document.getElementById("dialogFields");
   const fragment = document.createDocumentFragment();
   Object.entries(record.fields || {}).forEach(([label, value]) => {
@@ -130,7 +179,7 @@ async function search(page = 1, useFilters = true) {
     return;
   }
   const version = ++searchVersion;
-  if (useFilters) activeSearch = { query: queryNode.value.trim(), table: tableFilter.value, field: fieldFilter.value };
+  if (useFilters) activeSearch = { query: queryNode.value.trim(), table: tableFilter.value, field: fieldFilter.value, banks: enabledBankIds() };
   const { query, table } = activeSearch;
   document.getElementById("exportButton").disabled = true;
   resultsNode.replaceChildren(textNode("div", "empty-state", "Ищу записи…"));
@@ -153,58 +202,44 @@ async function search(page = 1, useFilters = true) {
 }
 async function openDatabase() {
   const button = document.getElementById("openDatabase");
+  const previousExport = document.getElementById("exportButton").disabled;
   button.disabled = true;
-  const canSearch = loaded;
   loaded = false;
   ++searchVersion;
   document.getElementById("searchButton").disabled = true;
   document.getElementById("exportButton").disabled = true;
-  setStatus("Открываю базу", "Выбери папку с файлами CroBank.dat или с текстовым экспортом.");
+  document.getElementById("bankList").inert = true;
+  setStatus("Подключаю банки", "Выбери одну или несколько папок с файлами банка либо текстовыми выгрузками.");
   try {
     const response = await api.openDatabase();
     if (response.canceled) {
-      loaded = canSearch;
-      if (loaded) await search(currentPage, false);
-      setStatus("Открытие отменено", "Папка базы не выбрана.");
+      document.getElementById("exportButton").disabled = previousExport;
+      setStatus("Подключение отменено", "Папки не выбраны.");
       return;
     }
+    const details = [...(response.warnings ?? []), response.logError].filter(Boolean).join("\n");
     if (!response.ok) {
-      loaded = false;
-      document.getElementById("recordCount").textContent = "—";
-      document.getElementById("tableCount").textContent = "—";
-      document.getElementById("databaseName").textContent = "—";
-      setStatus(response.reason || "Не удалось открыть базу", response.details || "", response.hint || "", "error");
-      showEmpty("База не открыта", response.reason || "Посмотри сообщение об ошибке выше.");
-      document.getElementById("exportButton").disabled = true;
+      document.getElementById("exportButton").disabled = previousExport;
+      setStatus(response.reason || "Не удалось подключить банк", details, "", "error");
       return;
     }
-    loaded = true;
-    catalog = response.catalog ?? [];
-    setOptions(tableFilter, "Все таблицы", catalog.map(({ name }) => ({ value: name, label: name })));
-    updateFields();
-    document.getElementById("pagination").hidden = true;
-    queryNode.value = "";
+
+    banks = response.banks;
+    catalog = response.catalog;
+    renderBanks();
     document.getElementById("recordCount").textContent = formatCount(response.recordCount);
     document.getElementById("tableCount").textContent = formatCount(response.tableCount);
-    document.getElementById("databaseName").textContent = response.folderName;
-    document.getElementById("sourceNote").textContent = response.tables.join(" · ");
-    const kind = response.mode === "cronos" ? "Прямое чтение CroBank.dat" : "Текстовая выгрузка";
-    setStatus("База открыта", kind + ": загружено " + formatCount(response.recordCount) + " записей из " + response.tableCount + " таблиц/файлов.", response.warnings?.join("\n") || response.note || "Данные находятся в памяти приложения до его закрытия.", "success");
-    showEmpty("База готова", "Нажми «Искать» без запроса, чтобы показать все записи.");
+    document.getElementById("pagination").hidden = true;
     document.getElementById("resultSummary").textContent = "Нажми «Искать», чтобы вывести записи.";
-    document.getElementById("exportButton").disabled = true;
+    setStatus("Банки подключены", formatCount(response.recordCount) + " записей в " + formatCount(response.tableCount) + " таблицах.", details, "success");
+    showEmpty("Банки готовы к поиску", "Пустой запрос покажет все записи из включённых банков.");
   } catch (error) {
-    loaded = false;
-    setStatus("Ошибка приложения", error.message || String(error), "Проверь папку и повтори попытку.", "error");
+    setStatus("Ошибка приложения", error.message || String(error), "", "error");
   } finally {
     button.disabled = false;
-    document.getElementById("searchButton").disabled = !loaded;
-    if (!loaded) {
-      catalog = [];
-      setOptions(tableFilter, "Все таблицы", []);
-      updateFields();
-      document.getElementById("pagination").hidden = true;
-    }
+    document.getElementById("bankList").inert = false;
+    loaded = banks.length > 0;
+    updateBankFilters();
   }
 }
 api.onStatus((payload) => {

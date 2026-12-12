@@ -1,17 +1,32 @@
 const { app, BrowserWindow, dialog, ipcMain } = require("electron");
 const path = require("node:path");
 const fs = require("node:fs/promises");
+const { appendFileSync, createReadStream, createWriteStream, rmSync } = require("node:fs");
 const os = require("node:os");
 const { spawn } = require("node:child_process");
-const { randomUUID } = require("node:crypto");
-const { parse } = require("csv-parse/sync");
-const { tableName, fieldKey, buildCatalog, buildLinks, relatedRecords } = require("./bank-schema.cjs");
+const { pipeline } = require("node:stream/promises");
+const { setImmediate: yieldToApp } = require("node:timers/promises");
+const { parse } = require("csv-parse");
+const { tableName } = require("./bank-schema.cjs");
+const { SearchStore } = require("./search-store.cjs");
 
 let win;
-let records = [];
-let tableNames = [];
-let currentFolderName = "";
-let recordLinks = new Map();
+let store;
+let indexDirectory;
+let busy = false;
+const programDirectory = process.env.PORTABLE_EXECUTABLE_DIR || (app.isPackaged ? path.dirname(process.execPath) : __dirname);
+const logPath = path.join(programDirectory, "CronosDesk.log");
+let logError = "";
+
+function log(level, message) {
+  try {
+    const time = new Date().toLocaleString("sv-SE");
+    appendFileSync(logPath, "[" + time + "] " + level + " " + String(message).replace(/\r?\n/g, " | ") + "\n", "utf8");
+    logError = "";
+  } catch (error) {
+    logError = "Не удалось записать CronosDesk.log: " + (error.code || error.message);
+  }
+}
 
 function createWindow() {
   win = new BrowserWindow({
@@ -33,54 +48,8 @@ function createWindow() {
 }
 
 function status(event, message, kind = "info") {
+  log(kind.toUpperCase(), message);
   if (!event.sender.isDestroyed()) event.sender.send("app:status", { message, kind });
-}
-
-function normalize(value) {
-  return String(value ?? "").normalize("NFKC").toLocaleLowerCase("ru").trim();
-}
-
-function decodeText(buffer) {
-  if (buffer.length >= 3 && buffer[0] === 0xef && buffer[1] === 0xbb && buffer[2] === 0xbf) {
-    return buffer.subarray(3).toString("utf8");
-  }
-  try {
-    return new TextDecoder("utf-8", { fatal: true }).decode(buffer);
-  } catch {
-    return new TextDecoder("windows-1251").decode(buffer);
-  }
-}
-
-function detectDelimiter(text) {
-  const first = text.split(/\r?\n/, 1)[0] || "";
-  const choices = ["|", "\t", ";", ","];
-  return choices.sort((a, b) => first.split(b).length - first.split(a).length)[0];
-}
-
-function cleanRecord(source, raw) {
-  const fields = Object.create(null);
-  for (const [key, value] of Object.entries(raw)) {
-    const label = String(key ?? "").replace(/^\ufeff/, "").trim();
-    if (!label) continue;
-    fields[label] = value == null ? "" : String(value).trim();
-  }
-  return { source, fields };
-}
-
-async function readTextExport(filePath, source) {
-  const buffer = await fs.readFile(filePath);
-  const text = decodeText(buffer);
-  const delimiter = detectDelimiter(text);
-  const parsed = parse(text, {
-    columns: true,
-    delimiter,
-    bom: true,
-    skip_empty_lines: true,
-    relax_column_count: true,
-    relax_quotes: true,
-    trim: false
-  });
-  return parsed.map((row) => cleanRecord(source, row));
 }
 
 async function runConverter(args, timeoutMs = 20 * 60 * 1000) {
@@ -119,207 +88,278 @@ async function runConverter(args, timeoutMs = 20 * 60 * 1000) {
 }
 
 
-async function readConvertedTables(outputDir) {
-  let entries = [];
+
+async function getStore() {
+  if (store) return store;
+  indexDirectory = await fs.mkdtemp(path.join(os.tmpdir(), "cronosdesk-index-"));
   try {
-    entries = await fs.readdir(outputDir, { withFileTypes: true });
+    store = new SearchStore(path.join(indexDirectory, "records.sqlite"));
+    log("INFO", store.indexed ? "Локальный полнотекстовый индекс создан." : "SQLite не поддерживает FTS5. Поиск будет выполняться сканированием.");
+    return store;
   } catch (error) {
-    if (error.code !== "ENOENT") throw error;
+    await fs.rm(indexDirectory, { recursive: true, force: true });
+    indexDirectory = undefined;
+    throw error;
   }
-  const csvFiles = entries.filter((entry) => entry.isFile() && entry.name.toLowerCase().endsWith(".csv"));
-  const loaded = [];
-  const tables = [];
-  for (const entry of csvFiles) {
-    const filePath = path.join(outputDir, entry.name);
-    const text = decodeText(await fs.readFile(filePath));
-    const parsed = parse(text, {
-      columns: true,
-      bom: true,
-      skip_empty_lines: true,
-      relax_column_count: true,
-      relax_quotes: true
-    });
-    const source = tableName(entry.name);
-    if (!tables.includes(source)) tables.push(source);
-    for (const row of parsed) loaded.push(cleanRecord(source, row));
-  }
-  return { loaded, tables };
 }
 
-async function convertCronosFolder(folder, tempRoot, event) {
-  const outputDir = path.join(tempRoot, "tables");
-  status(event, "Читаю банк через cronodump…");
-  const logs = await runConverter([folder, outputDir]);
-  const imported = await readConvertedTables(outputDir);
-  if (!imported.tables.length) throw new Error("cronodump не нашёл читаемых таблиц.");
-  return { imported, logs };
-}
-
-function makeSearch(payload) {
-  const query = normalize(payload.query);
-  const table = String(payload.table ?? "");
-  const field = String(payload.field ?? "");
-  const matches = [];
-  for (const [index, record] of records.entries()) {
-    if (table && record.source !== table) continue;
-    const fields = Object.entries(record.fields);
-    if (field && !fields.some(([label]) => fieldKey(label) === field)) continue;
-    const nameParts = ["surname", "name", "middlename"]
-      .map((name) => fields.find(([label]) => fieldKey(label) === name)?.[1])
-      .filter(Boolean);
-    const matchingField = fields.some(([label, value]) =>
-      (!field || fieldKey(label) === field) && normalize(value).includes(query));
-    if (!query || matchingField || (!field && nameParts.length > 1 && normalize(nameParts.join(" ")).includes(query))) {
-      matches.push(index);
+async function textEncoding(filename) {
+  const decoder = new TextDecoder("utf-8", { fatal: true });
+  for await (const chunk of createReadStream(filename)) {
+    try {
+      decoder.decode(chunk, { stream: true });
+    } catch {
+      return "windows-1251";
     }
   }
-  return matches;
+  try {
+    decoder.decode();
+    return "utf-8";
+  } catch {
+    return "windows-1251";
+  }
 }
 
-ipcMain.handle("db:related", (_event, index) => {
-  if (!Number.isInteger(index) || !records[index]) return [];
-  return relatedRecords(records, recordLinks, index);
-});
+async function detectDelimiter(filename, encoding) {
+  const file = await fs.open(filename, "r");
+  let first;
+  try {
+    const bytes = Buffer.alloc(65536);
+    const { bytesRead } = await file.read(bytes);
+    const text = new TextDecoder(encoding).decode(bytes.subarray(0, bytesRead));
+    first = text.split(/\r?\n/, 1)[0] || "";
+  } finally {
+    await file.close();
+  }
+  const choices = ["|", "\t", ";", ","];
+  return choices.sort((a, b) => first.split(b).length - first.split(a).length)[0];
+}
+
+async function importTable(database, bank, filename, source, event, fileLabel, converted = false) {
+  const encoding = converted ? "utf-8" : await textEncoding(filename);
+  const delimiter = converted ? "," : await detectDelimiter(filename, encoding);
+  const decoder = new TextDecoder(encoding);
+  let header;
+  const parser = parse({
+    columns: (columns) => {
+      header = columns.map((column) => column.trim());
+      return header;
+    },
+    delimiter,
+    bom: true,
+    skip_empty_lines: true,
+    relax_column_count: true,
+    relax_quotes: true
+  });
+  let count = 0;
+  await pipeline(
+    createReadStream(filename),
+    async function* decode(chunks) {
+      for await (const chunk of chunks) yield decoder.decode(chunk, { stream: true });
+      yield decoder.decode();
+    },
+    parser,
+    async function consume(rows) {
+      for await (const row of rows) {
+        const fields = Object.fromEntries(Object.entries(row)
+          .filter(([key]) => key)
+          .map(([key, value]) => [key, String(value ?? "").trim()]));
+        database.insert(bank, source, fields);
+        count += 1;
+        if (count % 5000 === 0) {
+          status(event, "Индексирую " + fileLabel + " · " + count.toLocaleString("ru-RU") + " записей");
+          await yieldToApp();
+        }
+      }
+    }
+  );
+  if (!header?.some(Boolean)) throw new Error("Не найден заголовок таблицы.");
+  database.addSource(bank, source, header.filter(Boolean));
+}
+
+async function verifyBankFiles(folder, files) {
+  const map = new Map(files.map((name) => [name.toLowerCase(), name]));
+  const required = ["crobank.dat", "crobank.tad", "croindex.dat", "croindex.tad", "crostru.dat", "crostru.tad"];
+  const missing = required.filter((name) => !map.has(name));
+  if (missing.length) throw new Error("В папке не хватает файлов Cronos: " + missing.join(", "));
+  for (const name of required.filter((entry) => entry.endsWith(".dat"))) {
+    const file = await fs.open(path.join(folder, map.get(name)), "r");
+    try {
+      const bytes = Buffer.alloc(8);
+      const { bytesRead } = await file.read(bytes);
+      if (bytesRead !== 8 || bytes.toString("ascii") !== "CroFile\0") {
+        throw new Error(map.get(name) + " не содержит ожидаемую сигнатуру CroFile.");
+      }
+    } finally {
+      await file.close();
+    }
+  }
+}
+
+async function importFolder(database, folder, event) {
+  const absolute = await fs.realpath(folder);
+  const entries = await fs.readdir(absolute, { withFileTypes: true });
+  const files = entries.filter((entry) => entry.isFile()).map((entry) => entry.name);
+  const texts = files.filter((name) => /\.(txt|csv|tsv)$/i.test(name) || /^[1-578]$/.test(name));
+  const hasBank = files.some((file) => file.toLowerCase() === "crobank.dat");
+  const label = path.basename(absolute) || absolute;
+  const warnings = [];
+  let tempRoot;
+  let converted = false;
+  let importDirectory = absolute;
+  let importFiles = texts;
+  try {
+    if (hasBank) {
+      try {
+        await verifyBankFiles(absolute, files);
+        status(event, "Читаю банк " + label + " через cronodump…");
+        tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cronosdesk-export-"));
+        importDirectory = path.join(tempRoot, "tables");
+        await runConverter([absolute, importDirectory]);
+        importFiles = (await fs.readdir(importDirectory)).filter((file) => file.toLowerCase().endsWith(".csv"));
+        converted = importFiles.length > 0;
+        if (!converted) throw new Error("Конвертер не нашёл читаемых таблиц.");
+      } catch (error) {
+        if (!texts.length) throw error;
+        warnings.push(label + " · поиск будет идти по текстовым выгрузкам из этой папки.");
+        importDirectory = absolute;
+        importFiles = texts;
+      }
+    }
+    if (!importFiles.length) throw new Error("В папке нет распознанных файлов банка или текстовых выгрузок.");
+
+    const bank = database.startBank(process.platform === "win32" ? absolute.toLowerCase() : absolute, label);
+    try {
+      let loaded = 0;
+      for (const file of importFiles) {
+        const source = tableName(file, !converted);
+        status(event, "Читаю " + file + " · " + label);
+        database.db.exec("SAVEPOINT import_table");
+        try {
+          await importTable(database, bank, path.join(importDirectory, file), source, event, file, converted);
+          database.db.exec("RELEASE import_table");
+          loaded += 1;
+        } catch (error) {
+          database.db.exec("ROLLBACK TO import_table; RELEASE import_table");
+          warnings.push(file + " · " + String(error.message || error).slice(-500));
+        }
+      }
+      if (!loaded) throw new Error(warnings.join("\n") || "Не удалось импортировать таблицы.");
+      database.db.exec("COMMIT");
+      log("INFO", "Банк подключён: " + label + " · файлов: " + loaded);
+    } catch (error) {
+      database.db.exec("ROLLBACK");
+      throw error;
+    }
+    return warnings;
+  } finally {
+    if (tempRoot) await fs.rm(tempRoot, { recursive: true, force: true }).catch(() => {});
+  }
+}
 
 ipcMain.handle("db:open", async (event) => {
-  const result = await dialog.showOpenDialog(win, { title: "Выбери папку базы Cronos", properties: ["openDirectory"] });
-  if (result.canceled || !result.filePaths.length) return { canceled: true };
-
-  const folder = result.filePaths[0];
-  status(event, "Проверяю файлы базы…");
-  const entries = await fs.readdir(folder, { withFileTypes: true });
-  const localFiles = entries.filter((entry) => entry.isFile()).map((entry) => entry.name);
-  const lower = new Set(localFiles.map((name) => name.toLowerCase()));
-  const cronosFiles = localFiles.filter((name) => /\.(dat|tad)$/i.test(name));
-  const bankFile = [...lower].find((name) => name === "crobank.dat");
-  const textFiles = localFiles.filter((name) => /\.(txt|csv|tsv)$/i.test(name) || /^[1-578]$/.test(name));
-
-  let bankReadError;
-  if (bankFile) {
-    const required = ["crobank.dat", "crobank.tad", "croindex.dat", "croindex.tad", "crostru.dat", "crostru.tad"];
-    const missing = required.filter((name) => !lower.has(name));
-    if (missing.length) {
-      return { ok: false, reason: "Найдены файлы Cronos, но комплект базы неполный.", details: "В папке не хватает: " + missing.join(", ") + ". Выбери папку, где лежат все три пары файлов одной базы: CroBank, CroIndex и CroStru." };
-    }
-    for (const expectedName of ["crobank.dat", "croindex.dat", "crostru.dat"]) {
-      const actualName = localFiles.find((name) => name.toLowerCase() === expectedName);
-      const header = await fs.open(path.join(folder, actualName), "r");
+  if (busy) return { ok: false, reason: "Дождись завершения текущей операции." };
+  busy = true;
+  try {
+    const selected = await dialog.showOpenDialog(win, {
+      title: "Подключить папки банков",
+      properties: ["openDirectory", "multiSelections"]
+    });
+    if (selected.canceled || !selected.filePaths.length) return { canceled: true };
+    const database = await getStore();
+    const warnings = [];
+    let connected = 0;
+    for (const folder of selected.filePaths) {
       try {
-        const bytes = Buffer.alloc(8);
-        const { bytesRead } = await header.read(bytes, 0, 8, 0);
-        if (bytesRead < 8 || !(bytes.subarray(0, 7).toString("ascii") === "CroFile" && bytes[7] === 0)) {
-          return {
-            ok: false,
-            reason: actualName + " не похож на файл данных Cronos.",
-            details: "В начале файла нет сигнатуры CroFile. Возможно, выбран не тот файл или вместо " + actualName + " приложено изображение/другой файл. Выбери оригинальную папку базы Cronos."
-          };
-        }
-      } finally {
-        await header.close();
-      }
-    }
-    const tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cronosdesk-"));
-    try {
-      const result = await convertCronosFolder(folder, tempRoot, event);
-      records = result.imported.loaded;
-      tableNames = result.imported.tables;
-      currentFolderName = path.basename(folder);
-      recordLinks = buildLinks(records);
-      status(event, "База прочитана: " + records.length.toLocaleString("ru-RU") + " записей.");
-      return { ok: true, mode: "cronos", folderName: currentFolderName, fileCount: cronosFiles.length, tableCount: tableNames.length, recordCount: records.length, tables: tableNames, catalog: buildCatalog(tableNames, records), note: result.logs.stderr.trim() || "Таблицы прочитаны через cronodump." };
-    } catch (error) {
-      records = [];
-      tableNames = [];
-      currentFolderName = "";
-      recordLinks = new Map();
-      bankReadError = {
-        ok: false,
-        reason: "cronodump не смог открыть банк Cronos.",
-        details: String(error.message || error).slice(-5000),
-        hint: "Открой этот банк в штатном Cronos и выгрузи нужные таблицы в TXT или CSV. Затем выбери папку с выгрузками в Cronos Desk."
-      };
-      if (!textFiles.length) return bankReadError;
-    } finally {
-      await fs.rm(tempRoot, { recursive: true, force: true }).catch(() => {});
-    }
-  }
-
-  if (textFiles.length) {
-    status(event, "Читаю текстовые выгрузки локально…");
-    const loaded = [];
-    const tables = [];
-    const failures = [];
-    for (const filename of textFiles) {
-      try {
-        const source = tableName(filename, true);
-        const rows = await readTextExport(path.join(folder, filename), source);
-        for (const row of rows) loaded.push(row);
-        if (!tables.includes(source)) tables.push(source);
+        warnings.push(...await importFolder(database, folder, event));
+        connected += 1;
       } catch (error) {
-        failures.push(filename + ": " + (error.message || error));
+        warnings.push(path.basename(folder) + " · " + String(error.message || error).slice(-1500));
       }
     }
-    if (!tables.length) {
-      return { ok: false, reason: "Текстовые файлы найдены, но ни один не удалось разобрать.", details: failures.join("\n") || "Не найден заголовок таблицы.", hint: bankReadError?.hint };
-    }
-    records = loaded;
-    tableNames = tables;
-    currentFolderName = path.basename(folder);
-    recordLinks = buildLinks(records);
-    status(event, "Текстовые выгрузки открыты: " + records.length.toLocaleString("ru-RU") + " записей.");
-    const warnings = bankReadError
-      ? ["cronodump не смог открыть банк .dat. Поиск идёт по текстовым выгрузкам из этой папки.", ...failures]
-      : failures;
-    return { ok: true, mode: "text", folderName: currentFolderName, fileCount: textFiles.length, tableCount: tableNames.length, recordCount: records.length, tables: tableNames, catalog: buildCatalog(tableNames, records), warnings };
+    for (const warning of warnings) log("WARN", warning);
+    return { ok: connected > 0, reason: "Не удалось подключить выбранные папки.", warnings, logError, ...database.describe() };
+  } catch (error) {
+    log("ERROR", error.message || error);
+    return { ok: false, reason: "Ошибка подключения банка.", warnings: [String(error.message || error)], logError };
+  } finally {
+    busy = false;
   }
-
-  return {
-    ok: false,
-    reason: "В папке не нашёл CroBank.dat и текстовых таблиц.",
-    details: "Найдено файлов Cronos .dat/.tad: " + cronosFiles.length + ". Для прямого открытия выбери полную папку базы с CroBank.dat; для выгрузок подойдут .txt, .csv или .tsv."
-  };
 });
 
-ipcMain.handle("db:search", async (_event, payload = {}) => {
-  if (!tableNames.length) return { ok: false, reason: "Сначала открой папку базы." };
-  const query = String(payload.query ?? "");
-  const page = Math.max(1, Math.trunc(Number(payload.page)) || 1);
-  const pageSize = 80;
-  const matches = makeSearch(payload);
-  return {
-    ok: true,
-    query: normalize(query),
-    total: matches.length,
-    page,
-    pageSize,
-    pages: Math.max(1, Math.ceil(matches.length / pageSize)),
-    records: matches.slice((page - 1) * pageSize, page * pageSize).map((index) => ({ ...records[index], recordIndex: index })),
-    tables: tableNames,
-    folderName: currentFolderName
-  };
+ipcMain.handle("db:search", (_event, payload = {}) => {
+  if (busy || !store) return { ok: false, reason: "Подключи банк и дождись окончания импорта." };
+  try {
+    const result = store.search(payload, 80);
+    log("INFO", "Поиск · банков включено: " + (payload.banks?.length ?? "все") + " · результатов: " + result.total + " · страница: " + result.page);
+    return { ok: true, ...result };
+  } catch (error) {
+    log("ERROR", "Поиск · " + (error.message || error));
+    return { ok: false, reason: "Ошибка поиска. Подробности в CronosDesk.log." };
+  }
+});
+
+ipcMain.handle("db:toggle", (_event, id, enabled) => {
+  if (!store || !Number.isSafeInteger(id)) return;
+  const bank = store.db.prepare("SELECT label FROM banks WHERE id=?").get(id);
+  if (bank) log("INFO", (enabled ? "Включён в поиск: " : "Исключён из поиска: ") + bank.label);
+});
+
+ipcMain.handle("db:related", (_event, index) => {
+  if (busy || !store || !Number.isSafeInteger(index)) return [];
+  try {
+    return store.related(index);
+  } catch (error) {
+    log("ERROR", "Связанные записи · " + (error.message || error));
+    throw error;
+  }
 });
 
 function csvCell(value) {
-  const text = String(value ?? "");
-  return '"' + text.replace(/"/g, '""') + '"';
+  return '"' + String(value ?? "").replace(/"/g, '""') + '"';
 }
 
 ipcMain.handle("db:export", async (_event, payload = {}) => {
-  if (!tableNames.length) return { ok: false, reason: "Сначала открой базу." };
-  const matches = makeSearch(payload).map((index) => records[index]);
-  const columns = [...new Set(["Источник", ...matches.flatMap((record) => Object.keys(record.fields))])];
-  const header = columns.map(csvCell).join(";");
-  const rows = matches.map((record) => columns.map((column) => csvCell(column === "Источник" ? record.source : record.fields[column] ?? "")).join(";"));
-  const save = await dialog.showSaveDialog(win, {
-    title: "Сохранить найденные записи",
-    defaultPath: "CronosDesk-export.csv",
-    filters: [{ name: "CSV", extensions: ["csv"] }]
-  });
-  if (save.canceled || !save.filePath) return { canceled: true };
-  await fs.writeFile(save.filePath, "\ufeff" + [header, ...rows].join("\r\n"), "utf8");
-  return { ok: true, count: matches.length, fileName: path.basename(save.filePath) };
+  if (busy || !store) return { ok: false, reason: "Подключи банк и дождись окончания импорта." };
+  busy = true;
+  try {
+    const save = await dialog.showSaveDialog(win, {
+      title: "Сохранить найденные записи",
+      defaultPath: "CronosDesk-export.csv",
+      filters: [{ name: "CSV", extensions: ["csv"] }]
+    });
+    if (save.canceled || !save.filePath) return { canceled: true };
+    const columns = store.columns(payload);
+    let count = 0;
+    function* generate() {
+      yield "\uFEFF" + ["Банк", "Таблица", ...columns].map(csvCell).join(";") + "\r\n";
+      for (const raw of store.exportRows(payload)) {
+        const row = store.row(raw);
+        yield [row.bank, row.source, ...columns.map((column) => row.fields[column])].map(csvCell).join(";") + "\r\n";
+        count += 1;
+      }
+    }
+    await pipeline(generate(), createWriteStream(save.filePath, { encoding: "utf8" }));
+    log("INFO", "Сохранён CSV: " + path.basename(save.filePath) + " · записей: " + count);
+    return { ok: true, count, fileName: path.basename(save.filePath) };
+  } catch (error) {
+    log("ERROR", "Экспорт CSV · " + (error.message || error));
+    return { ok: false, reason: String(error.message || error) };
+  } finally {
+    busy = false;
+  }
 });
 
-app.whenReady().then(createWindow);
+app.whenReady().then(() => {
+  log("INFO", "Cronos Desk запущен, версия " + app.getVersion());
+  createWindow();
+});
 app.on("window-all-closed", () => { if (process.platform !== "darwin") app.quit(); });
 app.on("activate", () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
+app.on("will-quit", () => {
+  log("INFO", "Cronos Desk закрыт.");
+  if (store) store.close();
+  if (indexDirectory) {
+    try { rmSync(indexDirectory, { recursive: true, force: true }); } catch {}
+  }
+});

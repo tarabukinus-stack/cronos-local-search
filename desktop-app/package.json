@@ -21,6 +21,7 @@
     "files": [
       "main.cjs",
       "bank-schema.cjs",
+      "search-store.cjs",
       "preload.cjs",
       "renderer/**/*",
       "package.json",

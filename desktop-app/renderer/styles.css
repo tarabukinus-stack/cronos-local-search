@@ -17,3 +17,10 @@
 .dialog-related { padding: 0 20px 20px; }
 .related-list { display: grid; gap: 8px; }
 .related-list .button { white-space: normal; text-align: left; overflow-wrap: anywhere; }
+
+.bank-panel { margin-bottom: 18px; padding: 20px; border: 1px solid #d7e1dd; border-radius: 18px; background: white; }
+.bank-panel h2 { margin: 0; }
+.bank-panel p { margin: 6px 0 14px; }
+.bank-list { display: flex; flex-wrap: wrap; gap: 8px; }
+.bank-toggle { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-radius: 8px; background: #eef4f1; cursor: pointer; overflow-wrap: anywhere; }
+.bank-toggle input { width: 18px; height: 18px; accent-color: #357e6b; }
