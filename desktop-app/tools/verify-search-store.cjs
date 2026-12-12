@@ -150,7 +150,7 @@ async function verifyApplicationImports() {
     } finally {
       persisted.close();
     }
-    await fs.appendFile(join(bankOne, "1.txt"), "\n90001|ПісляЗміни|Тест");
+    await fs.appendFile(join(bankOne, "1.txt"), "\r\n90001|ПісляЗміни|Тест");
     const rebuilt = await handlers.get("db:open")(event);
     assert.equal(rebuilt.ok, true, JSON.stringify(rebuilt.warnings));
     assert.equal(rebuilt.recordCount, 6003);
