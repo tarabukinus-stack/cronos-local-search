@@ -163,7 +163,7 @@ async function convertCronosFolder(folder, tempRoot, event, systemFolder = "") {
     status(event, "Пробую восстановить ключ по CroSys из папки Cronos…");
     try {
       const crack = await runConverter(["crack", "strucrack", "--sys", "--silent", systemFolder], 5 * 60 * 1000);
-      const kod = crack.stdout.trim().split(/\\s+/).at(-1);
+      const kod = crack.stdout.trim().split(/\s+/).at(-1);
       if (!kod || !/^[0-9a-f]{512}$/i.test(kod)) {
         const log = [crack.stderr, crack.stdout].filter(Boolean).join("\n").trim();
         throw new Error(log || "CroSys не вернул полный ключ.");
