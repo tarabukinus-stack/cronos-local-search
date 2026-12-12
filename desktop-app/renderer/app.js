@@ -142,23 +142,6 @@ api.onStatus((payload) => {
   if (payload?.message) setStatus("Обработка базы", payload.message, "Файлы обрабатываются только на этом компьютере.");
 });
 
-document.getElementById("selectCronosFolder").addEventListener("click", async () => {
-  const button = document.getElementById("selectCronosFolder");
-  button.disabled = true;
-  try {
-    const response = await api.selectCronosFolder();
-    if (response.canceled) return;
-    if (!response.ok) {
-      setStatus("Папка Cronos не выбрана", response.reason || "Не удалось проверить папку.", "", "error");
-      return;
-    }
-    setStatus("Папка Cronos выбрана", "Источник восстановления ключа: " + response.folderName + ".", "Теперь открой папку базы. Если обычное чтение не сработает, приложение попробует CroSys.", "success");
-  } catch (error) {
-    setStatus("Ошибка выбора папки Cronos", error.message || String(error), "", "error");
-  } finally {
-    button.disabled = false;
-  }
-});
 document.getElementById("openDatabase").addEventListener("click", openDatabase);
 document.getElementById("searchForm").addEventListener("submit", (event) => { event.preventDefault(); search(1); });
 document.getElementById("clearSearch").addEventListener("click", () => { queryNode.value = ""; queryNode.focus(); });

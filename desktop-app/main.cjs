@@ -10,7 +10,6 @@ let win;
 let records = [];
 let tableNames = [];
 let currentFolderName = "";
-let cronosInstallFolder = "";
 let lastQuery = null;
 let lastMatches = [];
 
@@ -120,43 +119,6 @@ async function runConverter(args, timeoutMs = 20 * 60 * 1000) {
 }
 
 
-async function recoverKOD(sourceFolder, useSystem, event, label) {
-  const fixes = new Set();
-  const summaries = [];
-  for (let round = 0; round < 3; round++) {
-    status(event, label + (round ? " — применяю подсказки " + round + "/2…" : "…"));
-    const args = ["crack", "strucrack"];
-    if (useSystem) args.push("--sys");
-    args.push("--width", "24");
-    for (const fix of fixes) args.push("--fix", fix);
-    args.push(sourceFolder);
-
-    let result;
-    try {
-      result = await runConverter(args, 3 * 60 * 1000);
-    } catch (error) {
-      summaries.push(String(error.message || error).slice(-4000));
-      break;
-    }
-
-    const key = result.stdout.match(/(?:^|\s)([0-9a-f]{512})(?:\s|$)/i)?.[1];
-    if (key) return { key, summary: "" };
-
-    const output = [result.stdout, result.stderr].filter(Boolean).join("\n");
-    const hints = [...output.matchAll(/-f\s+([0-9a-f]{4}=[^\s]+|[0-9a-f]{6})/gi)].map((match) => match[1]);
-    const added = hints.filter((fix) => !fixes.has(fix));
-    for (const fix of added) fixes.add(fix);
-
-    const usefulLines = output.split(/\r?\n/)
-      .filter((line) => /Found |Add the following switches|^-f |Ambiguous result|entries unsolved|KOD estimate|recovered KOD|header rejects/i.test(line))
-      .filter((line) => !/KOD estimate/i.test(line))
-      .slice(0, 40);
-    summaries.push(usefulLines.join("\n") || "Автоматически определить полный ключ не удалось.");
-    if (!added.length) break;
-  }
-  return { key: "", summary: summaries.filter(Boolean).join("\n") };
-}
-
 async function readConvertedTables(outputDir) {
   let entries = [];
   try {
@@ -183,83 +145,13 @@ async function readConvertedTables(outputDir) {
   return { loaded, tables };
 }
 
-async function convertCronosFolder(folder, tempRoot, event, systemFolder = "") {
-  const reports = [];
-  const standardDir = path.join(tempRoot, "standard");
-  status(event, "Пробую обычное чтение базы…");
-  try {
-    const logs = await runConverter(["export", "--csv", "--no-files", "-o", standardDir, folder], 20 * 60 * 1000);
-    const imported = await readConvertedTables(standardDir);
-    if (imported.tables.length) return { imported, logs, mode: "standard" };
-    const log = [logs.stderr, logs.stdout].filter(Boolean).join("\n").trim();
-    reports.push("standard: Конвертер завершился, но не нашёл таблиц." + (log ? "\n" + log.slice(-5000) : ""));
-  } catch (error) {
-    reports.push("standard: " + String(error.message || error).slice(-5000));
-  }
-
-  if (reports.some((report) => /mismatched_kod/i.test(report))) {
-    const error = new Error("Конвертер обнаружил несовпадение KOD в CroStru.dat.");
-    error.code = "CRONOS_KOD_MISMATCH";
-    throw error;
-  }
-
-  const legacyDir = path.join(tempRoot, "cronodump");
-  status(event, "Пробую прочитать базу через cronodump…");
-  try {
-    const logs = await runConverter(["legacy-csv", folder, legacyDir], 5 * 60 * 1000);
-    const imported = await readConvertedTables(legacyDir);
-    if (imported.tables.length) return { imported, logs, mode: "cronodump" };
-    reports.push("cronodump: таблицы не найдены.");
-  } catch (error) {
-    reports.push("cronodump: " + String(error.message || error).slice(-3000));
-  }
-
-  if (systemFolder) {
-    const recovery = await recoverKOD(systemFolder, true, event, "Восстанавливаю ключ по CroSys");
-    if (recovery.key) {
-      try {
-        const outputDir = path.join(tempRoot, "sys-kod");
-        const logs = await runConverter(["export", "--csv", "--no-files", "--kod", recovery.key, "-o", outputDir, folder], 20 * 60 * 1000);
-        const imported = await readConvertedTables(outputDir);
-        if (imported.tables.length) return { imported, logs, mode: "CroSys" };
-        reports.push("CroSys: ключ найден, но таблицы не выгрузились.");
-      } catch (error) {
-        reports.push("CroSys: ключ найден, ошибка выгрузки: " + String(error.message || error).slice(-3000));
-      }
-    } else {
-      reports.push("CroSys: " + recovery.summary);
-    }
-  } else {
-    reports.push("CroSys: папка Cronos не выбрана; укажи её кнопкой «Папка Cronos», чтобы проверить CroSys.dat.");
-  }
-
-  const struRecovery = await recoverKOD(folder, false, event, "Восстанавливаю ключ по CroStru");
-  if (struRecovery.key) {
-    try {
-      const outputDir = path.join(tempRoot, "stru-kod");
-      const logs = await runConverter(["export", "--csv", "--no-files", "--kod", struRecovery.key, "-o", outputDir, folder], 20 * 60 * 1000);
-      const imported = await readConvertedTables(outputDir);
-      if (imported.tables.length) return { imported, logs, mode: "CroStru" };
-      reports.push("CroStru: ключ найден, но таблицы не выгрузились.");
-    } catch (error) {
-      reports.push("CroStru: ключ найден, ошибка выгрузки: " + String(error.message || error).slice(-3000));
-    }
-  } else {
-    reports.push("CroStru: " + struRecovery.summary);
-  }
-
-  const outputDir = path.join(tempRoot, "dbcrack");
-  try {
-    status(event, "Пробую восстановить ключ по CroBank/CroIndex…");
-    const logs = await runConverter(["export", "--csv", "--no-files", "--crack", "dbcrack", "-o", outputDir, folder], 5 * 60 * 1000);
-    const imported = await readConvertedTables(outputDir);
-    if (imported.tables.length) return { imported, logs, mode: "dbcrack" };
-    reports.push("dbcrack: Конвертер завершился, но не нашёл таблиц.");
-  } catch (error) {
-    reports.push("dbcrack: " + String(error.message || error).slice(-4000));
-  }
-
-  throw new Error(reports.join("\n\n"));
+async function convertCronosFolder(folder, tempRoot, event) {
+  const outputDir = path.join(tempRoot, "tables");
+  status(event, "Читаю банк через cronodump…");
+  const logs = await runConverter([folder, outputDir]);
+  const imported = await readConvertedTables(outputDir);
+  if (!imported.tables.length) throw new Error("cronodump не нашёл читаемых таблиц.");
+  return { imported, logs };
 }
 
 function makeSearch(query) {
@@ -272,17 +164,6 @@ function makeSearch(query) {
   lastMatches = matches;
   return matches;
 }
-
-ipcMain.handle("cronos:select-install-folder", async () => {
-  const result = await dialog.showOpenDialog(win, { title: "Выбери папку программы Cronos с CroSys.dat", properties: ["openDirectory"] });
-  if (result.canceled || !result.filePaths.length) return { canceled: true };
-  const folder = result.filePaths[0];
-  const names = new Set((await fs.readdir(folder, { withFileTypes: true })).filter((entry) => entry.isFile()).map((entry) => entry.name.toLowerCase()));
-  const missing = ["crosys.dat", "crosys.tad"].filter((name) => !names.has(name));
-  if (missing.length) return { ok: false, reason: "В выбранной папке нет " + missing.join(" и ") + ". Выбери папку Cronos, где лежат файлы CroSys." };
-  cronosInstallFolder = folder;
-  return { ok: true, folderName: path.basename(folder) };
-});
 
 ipcMain.handle("db:open", async (event) => {
   const result = await dialog.showOpenDialog(win, { title: "Выбери папку базы Cronos", properties: ["openDirectory"] });
@@ -323,35 +204,24 @@ ipcMain.handle("db:open", async (event) => {
     }
     const tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cronosdesk-"));
     try {
-      const result = await convertCronosFolder(folder, tempRoot, event, cronosInstallFolder);
+      const result = await convertCronosFolder(folder, tempRoot, event);
       records = result.imported.loaded;
       tableNames = result.imported.tables;
       currentFolderName = path.basename(folder);
       lastQuery = null;
       lastMatches = [];
       status(event, "База прочитана: " + records.length.toLocaleString("ru-RU") + " записей.");
-      const recoveryNote = result.mode === "cronodump"
-        ? "База прочитана через cronodump. "
-        : result.mode === "standard" ? "" : "Использован режим восстановления: " + result.mode + ". ";
-      return { ok: true, mode: "cronos", folderName: currentFolderName, fileCount: cronosFiles.length, tableCount: tableNames.length, recordCount: records.length, tables: tableNames, note: recoveryNote + (result.logs.stderr.trim() || "") };
+      return { ok: true, mode: "cronos", folderName: currentFolderName, fileCount: cronosFiles.length, tableCount: tableNames.length, recordCount: records.length, tables: tableNames, note: result.logs.stderr.trim() || "Таблицы прочитаны через cronodump." };
     } catch (error) {
       records = [];
       tableNames = [];
       currentFolderName = "";
       lastQuery = null;
       lastMatches = [];
-      if (error.code !== "CRONOS_KOD_MISMATCH") {
-        return {
-          ok: false,
-          reason: "Не удалось прочитать CroBank.dat выбранным способом.",
-          details: String(error.message || error),
-          hint: "Проверь, что выбран полный комплект файлов одной базы. Для защищённой базы дополнительно нажми «Папка Cronos» и укажи папку установки с CroSys.dat и CroSys.tad."
-        };
-      }
       bankReadError = {
         ok: false,
-        reason: "Банк Cronos не открылся из-за несовпадения KOD.",
-        details: error.message,
+        reason: "cronodump не смог открыть банк Cronos.",
+        details: String(error.message || error).slice(-5000),
         hint: "Открой этот банк в штатном Cronos и выгрузи нужные таблицы в TXT или CSV. Затем выбери папку с выгрузками в Cronos Desk."
       };
       if (!textFiles.length) return bankReadError;
@@ -384,7 +254,7 @@ ipcMain.handle("db:open", async (event) => {
     lastMatches = [];
     status(event, "Текстовые выгрузки открыты: " + records.length.toLocaleString("ru-RU") + " записей.");
     const warnings = bankReadError
-      ? ["Банк .dat не открылся из-за несовпадения KOD. Поиск идёт по текстовым выгрузкам из этой папки.", ...failures]
+      ? ["cronodump не смог открыть банк .dat. Поиск идёт по текстовым выгрузкам из этой папки.", ...failures]
       : failures;
     return { ok: true, mode: "text", folderName: currentFolderName, fileCount: textFiles.length, tableCount: tableNames.length, recordCount: records.length, tables: tableNames, warnings };
   }

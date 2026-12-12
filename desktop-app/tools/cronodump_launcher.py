@@ -5,13 +5,15 @@ import sys
 from pathlib import Path
 
 
-def legacy_csv(argv):
+def main():
     from crodump.Database import Database
 
     parser = argparse.ArgumentParser(description="Export Cronos tables with cronodump")
     parser.add_argument("bank_directory", type=Path)
     parser.add_argument("output_directory", type=Path)
-    args = parser.parse_args(argv)
+    args = parser.parse_args()
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    sys.stderr.reconfigure(encoding="utf-8", errors="replace")
 
     database = Database(str(args.bank_directory), compact=False)
     args.output_directory.mkdir()
@@ -23,16 +25,9 @@ def legacy_csv(argv):
             writer.writerow([field.name for field in table.fields])
             for record in database.enumerate_records(table):
                 writer.writerow([field.content for field in record.fields])
+    if not any(args.output_directory.iterdir()):
+        raise SystemExit("cronodump found no readable tables in this bank.")
     return 0
-
-
-def main():
-    if sys.argv[1:2] == ["legacy-csv"]:
-        return legacy_csv(sys.argv[2:])
-
-    from cronos_extract.cli import main as extract_main
-
-    return extract_main()
 
 
 if __name__ == "__main__":
