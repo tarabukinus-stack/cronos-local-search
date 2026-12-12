@@ -135,14 +135,16 @@ async function detectDelimiter(filename, encoding) {
   return choices.sort((a, b) => first.split(b).length - first.split(a).length)[0];
 }
 
-async function importTable(database, bank, filename, source, event, fileLabel, converted = false) {
+async function importTable(database, bank, filename, event, fileLabel, converted = false) {
   const encoding = converted ? "utf-8" : await textEncoding(filename);
   const delimiter = converted ? "," : await detectDelimiter(filename, encoding);
   const decoder = new TextDecoder(encoding);
   let header;
+  let source;
   const parser = parse({
     columns: (columns) => {
       header = columns.map((column) => column.trim());
+      source = tableName(fileLabel, !converted, header);
       return header;
     },
     delimiter,
@@ -232,11 +234,10 @@ async function importFolder(database, folder, event) {
     try {
       let loaded = 0;
       for (const file of importFiles) {
-        const source = tableName(file, !converted);
         status(event, "Читаю " + file + " · " + label);
         database.db.exec("SAVEPOINT import_table");
         try {
-          await importTable(database, bank, path.join(importDirectory, file), source, event, file, converted);
+          await importTable(database, bank, path.join(importDirectory, file), event, file, converted);
           database.db.exec("RELEASE import_table");
           loaded += 1;
         } catch (error) {

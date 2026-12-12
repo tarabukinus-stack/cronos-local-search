@@ -25,17 +25,38 @@ const CONNECTIONS = [
   ["people", "anketa_conn", "anketa", "sn"]
 ];
 
-function fieldKey(field) {
-  const key = String(field ?? "").trim().toLowerCase();
-  return key === "системный номер" ? "sn" : key;
+const FIELD_ALIASES = new Map([
+  ["системный номер", "sn"],
+  ["прізвище", "surname"],
+  ["ім'я", "name"],
+  ["по-батькові", "middlename"],
+  ["дата народження", "dateb"],
+  ["місце народження", "birthplace"],
+  ["адреса мешкання", "address"]
+]);
+
+function headerKey(field) {
+  return String(field ?? "").normalize("NFKC").trim().toLowerCase().replace(/[’ʼ‘]/g, "'");
 }
 
-function tableName(filename, numberedExport = false) {
+function fieldKey(field) {
+  const key = headerKey(field);
+  return FIELD_ALIASES.get(key) ?? key;
+}
+
+function isElectionTable(columns) {
+  const fields = new Set(columns.map(headerKey));
+  return ["прізвище", "ім'я", "дата народження", "адреса мешкання"].every((field) => fields.has(field));
+}
+
+function tableName(filename, numberedExport = false, columns = []) {
+  if (isElectionTable(columns)) return "Выборы";
   const stem = filename.slice(0, filename.length - path.extname(filename).length);
   if (numberedExport && Object.hasOwn(TABLES, stem)) return TABLES[stem];
 
   // cronodump prefixes CSV filenames with the export order.
   const name = numberedExport ? stem : stem.replace(/^\d+ /, "");
+  if (["выборы", "ua"].includes(name.toLowerCase())) return "Выборы";
   const known = Object.values(TABLES).find((table) => table.toLowerCase() === name.toLowerCase());
   return known ?? filename;
 }
