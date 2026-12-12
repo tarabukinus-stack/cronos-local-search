@@ -279,7 +279,7 @@ ipcMain.handle("db:open", async (event) => {
       lastMatches = [];
       return {
         ok: false,
-        reason: "Не удалось прочитать CroBank.dat после трёх попыток.",
+        reason: "Не удалось прочитать CroBank.dat выбранным способом.",
         details: String(error.message || error),
         hint: "Проверь, что выбран полный комплект файлов одной базы. Для защищённой базы дополнительно нажми «Папка Cronos» и укажи папку установки с CroSys.dat и CroSys.tad."
       };
