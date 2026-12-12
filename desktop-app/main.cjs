@@ -196,10 +196,27 @@ ipcMain.handle("db:open", async (event) => {
   const textFiles = localFiles.filter((name) => /\.(txt|csv|tsv)$/i.test(name));
 
   if (bankFile) {
-    const required = ["crobank.dat", "crobank.tad", "crostru.dat", "crostru.tad"];
+    const required = ["crobank.dat", "crobank.tad", "croindex.dat", "croindex.tad", "crostru.dat", "crostru.tad"];
     const missing = required.filter((name) => !lower.has(name));
     if (missing.length) {
-      return { ok: false, reason: "Найдены файлы Cronos, но комплект базы неполный.", details: "В папке не хватает: " + missing.join(", ") + ". Выбери папку, где лежат файлы одной базы." };
+      return { ok: false, reason: "Найдены файлы Cronos, но комплект базы неполный.", details: "В папке не хватает: " + missing.join(", ") + ". Выбери папку, где лежат все три пары файлов одной базы: CroBank, CroIndex и CroStru." };
+    }
+    for (const expectedName of ["crobank.dat", "croindex.dat", "crostru.dat"]) {
+      const actualName = localFiles.find((name) => name.toLowerCase() === expectedName);
+      const header = await fs.open(path.join(folder, actualName), "r");
+      try {
+        const bytes = Buffer.alloc(8);
+        const { bytesRead } = await header.read(bytes, 0, 8, 0);
+        if (bytesRead < 8 || !bytes.equals(Buffer.from("CroFile\\0", "binary"))) {
+          return {
+            ok: false,
+            reason: actualName + " не похож на файл данных Cronos.",
+            details: "В начале файла нет сигнатуры CroFile. Возможно, выбран не тот файл или вместо " + actualName + " приложено изображение/другой файл. Выбери оригинальную папку базы Cronos."
+          };
+        }
+      } finally {
+        await header.close();
+      }
     }
     const tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cronosdesk-"));
     try {
@@ -222,7 +239,7 @@ ipcMain.handle("db:open", async (event) => {
         ok: false,
         reason: "Не удалось прочитать CroBank.dat после трёх попыток.",
         details: String(error.message || error),
-        hint: "Проверь полный комплект файлов одной базы и доступ к ним. Папка Cronos с CroSys и DLL находится отдельно; для текстовых выгрузок выбери папку с .txt-файлами."
+        hint: "Проверь, что выбрана папка с оригинальными CroBank, CroIndex и CroStru (*.dat и *.tad) этой базы. Папка установки Cronos с CroSys и DLL отдельно и не заменяет файлы базы."
       };
     } finally {
       await fs.rm(tempRoot, { recursive: true, force: true }).catch(() => {});
