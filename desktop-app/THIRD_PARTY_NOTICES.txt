@@ -1,4 +1,4 @@
-Cronos Desk bundles cronos-extract 1.1.0.
+Cronos Desk bundles cronos-extract 1.1.0 and cronodump 1.1.0.
 
 cronos-extract is distributed under the MIT License and continues the
 alephdata/cronodump project. The MIT license and copyright notices are:

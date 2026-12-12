@@ -197,6 +197,19 @@ async function convertCronosFolder(folder, tempRoot, event, systemFolder = "") {
     reports.push("standard: " + String(error.message || error).slice(-5000));
   }
 
+  if (!reports.some((report) => /mismatched_kod/i.test(report))) {
+    const legacyDir = path.join(tempRoot, "cronodump");
+    status(event, "Пробую прочитать базу через cronodump…");
+    try {
+      const logs = await runConverter(["legacy-csv", folder, legacyDir], 5 * 60 * 1000);
+      const imported = await readConvertedTables(legacyDir);
+      if (imported.tables.length) return { imported, logs, mode: "cronodump" };
+      reports.push("cronodump: таблицы не найдены.");
+    } catch (error) {
+      reports.push("cronodump: " + String(error.message || error).slice(-3000));
+    }
+  }
+
   if (systemFolder) {
     const recovery = await recoverKOD(systemFolder, true, event, "Восстанавливаю ключ по CroSys");
     if (recovery.key) {
@@ -312,7 +325,9 @@ ipcMain.handle("db:open", async (event) => {
       lastQuery = null;
       lastMatches = [];
       status(event, "База прочитана: " + records.length.toLocaleString("ru-RU") + " записей.");
-      const recoveryNote = result.mode === "standard" ? "" : "Использован режим восстановления: " + result.mode + ". ";
+      const recoveryNote = result.mode === "cronodump"
+        ? "База прочитана через cronodump. "
+        : result.mode === "standard" ? "" : "Использован режим восстановления: " + result.mode + ". ";
       return { ok: true, mode: "cronos", folderName: currentFolderName, fileCount: cronosFiles.length, tableCount: tableNames.length, recordCount: records.length, tables: tableNames, note: recoveryNote + (result.logs.stderr.trim() || "") };
     } catch (error) {
       records = [];

@@ -21,11 +21,16 @@ jobs:
           python-version: "3.12"
 
       - name: Install Cronos extractor
-        run: python -m pip install --upgrade pip pyinstaller cronos-extract==1.1.0
+        run: python -m pip install --upgrade pip pyinstaller cronos-extract==1.1.0 cronodump==1.1.0
 
       - name: Package local Cronos converter
         run: |
           python -m PyInstaller --clean --noconfirm --onefile --name croconvert --copy-metadata cronos-extract --collect-all cronos_extract --distpath desktop-app/tools/dist --workpath desktop-app/tools/build desktop-app/tools/cronos_extract_launcher.py
+
+      - name: Check bundled Cronos converter
+        run: |
+          & ./desktop-app/tools/dist/croconvert.exe legacy-csv --help
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Set up Node
         uses: actions/setup-node@v4
