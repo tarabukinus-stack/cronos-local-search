@@ -88,3 +88,11 @@ jobs:
           path: desktop-app/release/*.exe
           if-no-files-found: error
           retention-days: 30
+
+      - name: Upload synthetic demo banks
+        uses: actions/upload-artifact@v4
+        with:
+          name: CronosDesk-demo-banks
+          path: desktop-app/demo-banks/
+          if-no-files-found: error
+          retention-days: 30

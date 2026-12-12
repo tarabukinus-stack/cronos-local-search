@@ -147,7 +147,60 @@ async function verifyApplicationImports() {
   }
 }
 
-verifyApplicationImports().catch((error) => {
+verifyApplicationImports().then(verifyDemoBanks).catch((error) => {
   console.error(error);
   process.exitCode = 1;
 });
+
+async function verifyDemoBanks() {
+  const Module = require("node:module");
+  const fs = require("node:fs/promises");
+  const directory = await fs.mkdtemp(join(tmpdir(), "cronosdesk-demo-check-"));
+  const priorDirectory = process.env.PORTABLE_EXECUTABLE_DIR;
+  const originalLoad = Module._load;
+  const mainModule = require.resolve("../main.cjs");
+  const demo = join(__dirname, "..", "demo-banks");
+  const event = { sender: { isDestroyed: () => false, send() {} } };
+  const handlers = new Map();
+  let close;
+  try {
+    process.env.PORTABLE_EXECUTABLE_DIR = directory;
+    delete require.cache[mainModule];
+    Module._load = function load(request, parent, isMain) {
+      if (request !== "electron") return originalLoad.call(this, request, parent, isMain);
+      return {
+        app: {
+          whenReady: () => ({ then() {} }),
+          on: (name, callback) => { if (name === "will-quit") close = callback; }
+        },
+        ipcMain: { handle: (name, handler) => handlers.set(name, handler) },
+        dialog: { showOpenDialog: async () => ({ filePaths: [join(demo, "ПБ"), join(demo, "ЦВК")] }) }
+      };
+    };
+    try {
+      require(mainModule);
+    } finally {
+      Module._load = originalLoad;
+    }
+    const response = await handlers.get("db:open")(event);
+    assert.equal(response.ok, true, JSON.stringify(response.warnings));
+    assert.deepEqual(response.warnings, []);
+    assert.equal(response.recordCount, 14);
+    const ids = response.banks.map(({ id }) => id);
+    const search = handlers.get("db:search");
+    const global = search(event, { query: "Тестенко", banks: ids });
+    assert.deepEqual(global.records.map(({ bank, source }) => [bank, source]), [["ПБ", "people"], ["ЦВК", "Выборы"]]);
+    assert.deepEqual(search(event, { query: "Тестенко", banks: [ids[1]] }).records.map(({ bank }) => bank), ["ЦВК"]);
+    assert.equal(search(event, { query: "01.01.1990", banks: ids, field: "dateb" }).total, 2);
+    assert.equal(search(event, { query: "", banks: ids }).total, 14);
+    console.log("Демо · 14 записей · Тестенко: ПБ + ЦВК · после выключения ПБ: только ЦВК");
+  } finally {
+    try {
+      close?.();
+    } finally {
+      if (priorDirectory === undefined) delete process.env.PORTABLE_EXECUTABLE_DIR;
+      else process.env.PORTABLE_EXECUTABLE_DIR = priorDirectory;
+      await fs.rm(directory, { recursive: true, force: true });
+    }
+  }
+}
