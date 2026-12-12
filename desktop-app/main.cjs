@@ -197,17 +197,21 @@ async function convertCronosFolder(folder, tempRoot, event, systemFolder = "") {
     reports.push("standard: " + String(error.message || error).slice(-5000));
   }
 
-  if (!reports.some((report) => /mismatched_kod/i.test(report))) {
-    const legacyDir = path.join(tempRoot, "cronodump");
-    status(event, "Пробую прочитать базу через cronodump…");
-    try {
-      const logs = await runConverter(["legacy-csv", folder, legacyDir], 5 * 60 * 1000);
-      const imported = await readConvertedTables(legacyDir);
-      if (imported.tables.length) return { imported, logs, mode: "cronodump" };
-      reports.push("cronodump: таблицы не найдены.");
-    } catch (error) {
-      reports.push("cronodump: " + String(error.message || error).slice(-3000));
-    }
+  if (reports.some((report) => /mismatched_kod/i.test(report))) {
+    const error = new Error("Конвертер обнаружил несовпадение KOD в CroStru.dat.");
+    error.code = "CRONOS_KOD_MISMATCH";
+    throw error;
+  }
+
+  const legacyDir = path.join(tempRoot, "cronodump");
+  status(event, "Пробую прочитать базу через cronodump…");
+  try {
+    const logs = await runConverter(["legacy-csv", folder, legacyDir], 5 * 60 * 1000);
+    const imported = await readConvertedTables(legacyDir);
+    if (imported.tables.length) return { imported, logs, mode: "cronodump" };
+    reports.push("cronodump: таблицы не найдены.");
+  } catch (error) {
+    reports.push("cronodump: " + String(error.message || error).slice(-3000));
   }
 
   if (systemFolder) {
@@ -293,6 +297,7 @@ ipcMain.handle("db:open", async (event) => {
   const bankFile = [...lower].find((name) => name === "crobank.dat");
   const textFiles = localFiles.filter((name) => /\.(txt|csv|tsv)$/i.test(name));
 
+  let bankReadError;
   if (bankFile) {
     const required = ["crobank.dat", "crobank.tad", "croindex.dat", "croindex.tad", "crostru.dat", "crostru.tad"];
     const missing = required.filter((name) => !lower.has(name));
@@ -335,12 +340,21 @@ ipcMain.handle("db:open", async (event) => {
       currentFolderName = "";
       lastQuery = null;
       lastMatches = [];
-      return {
+      if (error.code !== "CRONOS_KOD_MISMATCH") {
+        return {
+          ok: false,
+          reason: "Не удалось прочитать CroBank.dat выбранным способом.",
+          details: String(error.message || error),
+          hint: "Проверь, что выбран полный комплект файлов одной базы. Для защищённой базы дополнительно нажми «Папка Cronos» и укажи папку установки с CroSys.dat и CroSys.tad."
+        };
+      }
+      bankReadError = {
         ok: false,
-        reason: "Не удалось прочитать CroBank.dat выбранным способом.",
-        details: String(error.message || error),
-        hint: "Проверь, что выбран полный комплект файлов одной базы. Для защищённой базы дополнительно нажми «Папка Cronos» и укажи папку установки с CroSys.dat и CroSys.tad."
+        reason: "Банк Cronos не открылся из-за несовпадения KOD.",
+        details: error.message,
+        hint: "Открой этот банк в штатном Cronos и выгрузи нужные таблицы в TXT или CSV. Затем выбери папку с выгрузками в Cronos Desk."
       };
+      if (!textFiles.length) return bankReadError;
     } finally {
       await fs.rm(tempRoot, { recursive: true, force: true }).catch(() => {});
     }
@@ -361,7 +375,7 @@ ipcMain.handle("db:open", async (event) => {
       }
     }
     if (!loaded.length) {
-      return { ok: false, reason: "Текстовые файлы найдены, но ни один не удалось разобрать.", details: failures.join("\n") || "Не найден заголовок таблицы." };
+      return { ok: false, reason: "Текстовые файлы найдены, но ни один не удалось разобрать.", details: failures.join("\n") || "Не найден заголовок таблицы.", hint: bankReadError?.hint };
     }
     records = loaded;
     tableNames = tables;
@@ -369,7 +383,10 @@ ipcMain.handle("db:open", async (event) => {
     lastQuery = null;
     lastMatches = [];
     status(event, "Текстовые выгрузки открыты: " + records.length.toLocaleString("ru-RU") + " записей.");
-    return { ok: true, mode: "text", folderName: currentFolderName, fileCount: textFiles.length, tableCount: tableNames.length, recordCount: records.length, tables: tableNames, warnings: failures };
+    const warnings = bankReadError
+      ? ["Банк .dat не открылся из-за несовпадения KOD. Поиск идёт по текстовым выгрузкам из этой папки.", ...failures]
+      : failures;
+    return { ok: true, mode: "text", folderName: currentFolderName, fileCount: textFiles.length, tableCount: tableNames.length, recordCount: records.length, tables: tableNames, warnings };
   }
 
   return {
