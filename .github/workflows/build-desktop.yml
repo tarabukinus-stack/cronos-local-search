@@ -64,16 +64,22 @@ jobs:
         working-directory: desktop-app
         run: npm install --no-audit --no-fund
 
-      - name: Verify search index in Electron
+      - name: Verify indexed search
         working-directory: desktop-app
-        run: |
-          $env:ELECTRON_RUN_AS_NODE = "1"
-          & ./node_modules/electron/dist/electron.exe ./tools/verify-search-store.cjs
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        run: node ./tools/verify-search-store.cjs
 
       - name: Build portable Windows app
         working-directory: desktop-app
         run: npm run dist:win
+
+      - name: Verify index in packaged Electron
+        working-directory: desktop-app
+        run: |
+          $env:ELECTRON_RUN_AS_NODE = "1"
+          $exe = (Get-Item -LiteralPath "./release/win-unpacked/Cronos Desk.exe").FullName
+          $testScript = (Resolve-Path "./tools/verify-search-store.cjs").Path
+          $process = Start-Process -FilePath $exe -ArgumentList ('"' + $testScript + '"') -Wait -PassThru -WindowStyle Hidden
+          if ($process.ExitCode -ne 0) { exit $process.ExitCode }
 
       - name: Upload portable app
         uses: actions/upload-artifact@v4
