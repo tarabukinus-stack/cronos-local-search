@@ -27,6 +27,9 @@ jobs:
         with:
           python-version: "3.12"
 
+      - name: Patch parser for legacy Windows databases
+        run: python desktop-app/tools/patch_cronodump.py
+
       - name: Package local Cronos converter
         run: |
           python -m pip install --upgrade pip pyinstaller
