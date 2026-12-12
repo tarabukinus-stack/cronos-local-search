@@ -96,7 +96,7 @@ async function runConverter(args, timeoutMs = 20 * 60 * 1000) {
   }
 
   return await new Promise((resolve, reject) => {
-    const child = spawn(converter, args, { windowsHide: true });
+    const child = spawn(converter, args, { windowsHide: true, env: { ...process.env, PYTHONUTF8: "1", PYTHONIOENCODING: "utf-8" } });
     let stdout = "";
     let stderr = "";
     const limit = 16000;
@@ -117,6 +117,44 @@ async function runConverter(args, timeoutMs = 20 * 60 * 1000) {
       }
     });
   });
+}
+
+
+async function recoverKOD(sourceFolder, useSystem, event, label) {
+  const fixes = new Set();
+  const summaries = [];
+  for (let round = 0; round < 3; round++) {
+    status(event, label + (round ? " — применяю подсказки " + round + "/2…" : "…"));
+    const args = ["crack", "strucrack"];
+    if (useSystem) args.push("--sys");
+    args.push("--width", "24");
+    for (const fix of fixes) args.push("--fix", fix);
+    args.push(sourceFolder);
+
+    let result;
+    try {
+      result = await runConverter(args, 3 * 60 * 1000);
+    } catch (error) {
+      summaries.push(String(error.message || error).slice(-4000));
+      break;
+    }
+
+    const key = result.stdout.match(/(?:^|\\s)([0-9a-f]{512})(?:\\s|$)/i)?.[1];
+    if (key) return { key, summary: "" };
+
+    const output = [result.stdout, result.stderr].filter(Boolean).join("\\n");
+    const hints = [...output.matchAll(/-f\\s+([0-9a-f]{4}=[^\\s]+|[0-9a-f]{6})/gi)].map((match) => match[1]);
+    const added = hints.filter((fix) => !fixes.has(fix));
+    for (const fix of added) fixes.add(fix);
+
+    const usefulLines = output.split(/\\r?\\n/)
+      .filter((line) => /Found |Add the following switches|^-f |Ambiguous result|entries unsolved|KOD estimate|recovered KOD|header rejects/i.test(line))
+      .filter((line) => !/KOD estimate/i.test(line))
+      .slice(0, 40);
+    summaries.push(usefulLines.join("\\n") || "Автоматически определить полный ключ не удалось.");
+    if (!added.length) break;
+  }
+  return { key: "", summary: summaries.filter(Boolean).join("\\n") };
 }
 
 async function readConvertedTables(outputDir) {
@@ -153,53 +191,58 @@ async function convertCronosFolder(folder, tempRoot, event, systemFolder = "") {
     const logs = await runConverter(["export", "--csv", "--no-files", "-o", standardDir, folder], 20 * 60 * 1000);
     const imported = await readConvertedTables(standardDir);
     if (imported.tables.length) return { imported, logs, mode: "standard" };
-    const log = [logs.stderr, logs.stdout].filter(Boolean).join("\n").trim();
-    reports.push("standard: Конвертер завершился, но не нашёл таблиц." + (log ? "\nВывод конвертера:\n" + log.slice(-5000) : ""));
+    const log = [logs.stderr, logs.stdout].filter(Boolean).join("\\n").trim();
+    reports.push("standard: Конвертер завершился, но не нашёл таблиц." + (log ? "\\n" + log.slice(-5000) : ""));
   } catch (error) {
     reports.push("standard: " + String(error.message || error).slice(-5000));
   }
 
   if (systemFolder) {
-    status(event, "Пробую восстановить ключ по CroSys из папки Cronos…");
-    try {
-      const crack = await runConverter(["crack", "strucrack", "--sys", "--silent", systemFolder], 5 * 60 * 1000);
-      const kod = crack.stdout.trim().split(/\s+/).at(-1);
-      if (!kod || !/^[0-9a-f]{512}$/i.test(kod)) {
-        const log = [crack.stderr, crack.stdout].filter(Boolean).join("\n").trim();
-        throw new Error(log || "CroSys не вернул полный ключ.");
+    const recovery = await recoverKOD(systemFolder, true, event, "Восстанавливаю ключ по CroSys");
+    if (recovery.key) {
+      try {
+        const outputDir = path.join(tempRoot, "sys-kod");
+        const logs = await runConverter(["export", "--csv", "--no-files", "--kod", recovery.key, "-o", outputDir, folder], 20 * 60 * 1000);
+        const imported = await readConvertedTables(outputDir);
+        if (imported.tables.length) return { imported, logs, mode: "CroSys" };
+        reports.push("CroSys: ключ найден, но таблицы не выгрузились.");
+      } catch (error) {
+        reports.push("CroSys: ключ найден, ошибка выгрузки: " + String(error.message || error).slice(-3000));
       }
-      const outputDir = path.join(tempRoot, "sys-kod");
-      const logs = await runConverter(["export", "--csv", "--no-files", "--kod", kod, "-o", outputDir, folder], 20 * 60 * 1000);
-      const imported = await readConvertedTables(outputDir);
-      if (imported.tables.length) return { imported, logs, mode: "CroSys" };
-      const log = [logs.stderr, logs.stdout].filter(Boolean).join("\n").trim();
-      reports.push("CroSys: ключ восстановлен, но конвертер не нашёл таблиц." + (log ? "\nВывод конвертера:\n" + log.slice(-5000) : ""));
-    } catch (error) {
-      reports.push("CroSys: " + String(error.message || error).slice(-5000));
+    } else {
+      reports.push("CroSys: " + recovery.summary);
     }
   } else {
-    reports.push("CroSys: папка программы Cronos не выбрана; укажи её кнопкой «Папка Cronos», чтобы проверить CroSys.dat.");
+    reports.push("CroSys: папка Cronos не выбрана; укажи её кнопкой «Папка Cronos», чтобы проверить CroSys.dat.");
   }
 
-  const attempts = [
-    { key: "strucrack", label: "Пробую восстановить ключ по CroStru…", args: ["export", "--csv", "--no-files", "--crack", "strucrack"], timeoutMs: 5 * 60 * 1000 },
-    { key: "dbcrack", label: "Пробую восстановить ключ по CroBank/CroIndex…", args: ["export", "--csv", "--no-files", "--crack", "dbcrack"], timeoutMs: 5 * 60 * 1000 }
-  ];
-  for (const attempt of attempts) {
-    status(event, attempt.label);
-    const outputDir = path.join(tempRoot, attempt.key);
+  const struRecovery = await recoverKOD(folder, false, event, "Восстанавливаю ключ по CroStru");
+  if (struRecovery.key) {
     try {
-      const logs = await runConverter([...attempt.args, "-o", outputDir, folder], attempt.timeoutMs);
+      const outputDir = path.join(tempRoot, "stru-kod");
+      const logs = await runConverter(["export", "--csv", "--no-files", "--kod", struRecovery.key, "-o", outputDir, folder], 20 * 60 * 1000);
       const imported = await readConvertedTables(outputDir);
-      if (imported.tables.length) return { imported, logs, mode: attempt.key };
-      const log = [logs.stderr, logs.stdout].filter(Boolean).join("\n").trim();
-      reports.push(attempt.key + ": Конвертер завершился, но не нашёл таблиц." + (log ? "\nВывод конвертера:\n" + log.slice(-5000) : ""));
+      if (imported.tables.length) return { imported, logs, mode: "CroStru" };
+      reports.push("CroStru: ключ найден, но таблицы не выгрузились.");
     } catch (error) {
-      reports.push(attempt.key + ": " + String(error.message || error).slice(-5000));
+      reports.push("CroStru: ключ найден, ошибка выгрузки: " + String(error.message || error).slice(-3000));
     }
+  } else {
+    reports.push("CroStru: " + struRecovery.summary);
   }
 
-  throw new Error(reports.join("\n\n"));
+  const outputDir = path.join(tempRoot, "dbcrack");
+  try {
+    status(event, "Пробую восстановить ключ по CroBank/CroIndex…");
+    const logs = await runConverter(["export", "--csv", "--no-files", "--crack", "dbcrack", "-o", outputDir, folder], 5 * 60 * 1000);
+    const imported = await readConvertedTables(outputDir);
+    if (imported.tables.length) return { imported, logs, mode: "dbcrack" };
+    reports.push("dbcrack: Конвертер завершился, но не нашёл таблиц.");
+  } catch (error) {
+    reports.push("dbcrack: " + String(error.message || error).slice(-4000));
+  }
+
+  throw new Error(reports.join("\\n\\n"));
 }
 
 function makeSearch(query) {
