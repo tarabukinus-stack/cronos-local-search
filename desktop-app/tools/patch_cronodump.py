@@ -16,11 +16,13 @@ old = "password = decoded_data[12:12+pwlen].decode('cp1251')"
 new = "password = decoded_data[12:12+pwlen].decode('cp1251', errors='replace')"
 if source.count(old) != 1:
     raise SystemExit("Unexpected cronodump Database.py: password decoder changed")
-source = source.replace(old, new)
+database.write_text(source.replace(old, new), encoding="utf-8")
 
+converter = root / "croconvert.py"
+source = converter.read_text(encoding="utf-8")
 old = "cargs.silent = True"
 new = "cargs.silent = True\n        cargs.compact = args.compact"
 if source.count(old) != 2:
-    raise SystemExit("Unexpected cronodump Database.py: recovery argument setup changed")
-database.write_text(source.replace(old, new), encoding="utf-8")
+    raise SystemExit("Unexpected cronodump croconvert.py: recovery argument setup changed")
+converter.write_text(source.replace(old, new), encoding="utf-8")
 print("Applied Windows-1251 and recovery-mode compatibility fixes.")
