@@ -207,7 +207,7 @@ ipcMain.handle("db:open", async (event) => {
       try {
         const bytes = Buffer.alloc(8);
         const { bytesRead } = await header.read(bytes, 0, 8, 0);
-        if (bytesRead < 8 || !bytes.equals(Buffer.from("CroFile\\0", "binary"))) {
+        if (bytesRead < 8 || !(bytes.subarray(0, 7).toString("ascii") === "CroFile" && bytes[7] === 0)) {
           return {
             ok: false,
             reason: actualName + " не похож на файл данных Cronos.",
