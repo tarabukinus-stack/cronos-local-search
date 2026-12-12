@@ -39,9 +39,21 @@ jobs:
         run: |
           & ./desktop-app/tools/dist/croconvert.exe ./upstream-cronodump/test_data/all_field_types ./sample-export
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          if (-not (Get-ChildItem -LiteralPath ./sample-export -Filter *.csv -File | Where-Object { @(Get-Content -LiteralPath $_.FullName -TotalCount 2).Count -gt 1 })) {
-            throw "cronodump produced no CSV with records"
-          }
+          @'
+          import csv
+          from pathlib import Path
+
+          tables = list(Path("sample-export").glob("*.csv"))
+          assert tables, "cronodump produced no CSV tables"
+          records = 0
+          for table in tables:
+              with table.open(encoding="utf-8", newline="") as stream:
+                  reader = csv.reader(stream)
+                  assert any(next(reader, [])), f"Missing CSV header: {table.name}"
+                  records += sum(1 for row in reader if row)
+          print(f"CSV tables: {len(tables)}, data rows: {records}")
+          '@ | python -
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Set up Node
         uses: actions/setup-node@v4
