@@ -47,11 +47,15 @@
         <div><span class="eyebrow">Единый поиск</span><h2>Найти записи</h2></div>
         <span class="source-note" id="sourceNote">Все таблицы включены</span>
       </div>
+      <div class="search-filters">
+        <label for="tableFilter">Таблица<select id="tableFilter" disabled><option value="">Все таблицы</option></select></label>
+        <label for="fieldFilter">Поле<select id="fieldFilter" disabled><option value="">Все поля</option></select></label>
+      </div>
       <form id="searchForm" class="search-form">
         <span class="search-icon" aria-hidden="true">⌕</span>
         <input id="query" type="search" autocomplete="off" placeholder="ФИО, слово, номер, дата или другое значение…" aria-label="Глобальный поиск">
         <button type="button" id="clearSearch" class="button button-quiet">Очистить</button>
-        <button type="submit" id="searchButton" class="button button-primary">Искать</button>
+        <button type="submit" id="searchButton" disabled class="button button-primary">Искать</button>
       </form>
       <div class="search-hint">Если оставить поле пустым и нажать «Искать», приложение покажет все записи. Большие результаты листаются страницами; выгрузить можно весь список.</div>
     </section>
@@ -77,6 +81,10 @@
   <dialog id="recordDialog" class="record-dialog">
     <div class="dialog-header"><div><div class="eyebrow">Карточка записи</div><h2 id="dialogTitle"></h2><span id="dialogSource" class="source-note"></span></div><button id="closeDialog" class="button button-quiet">Закрыть</button></div>
     <div id="dialogFields" class="dialog-fields"></div>
+    <section id="dialogRelated" class="dialog-related" hidden>
+      <h3>Связанные записи</h3>
+      <div id="dialogRelatedList" class="related-list"></div>
+    </section>
   </dialog>
 </body>
 </html>

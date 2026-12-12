@@ -6,7 +6,12 @@ const statusDetails = document.getElementById("statusDetails");
 const resultsNode = document.getElementById("results");
 const queryNode = document.getElementById("query");
 let loaded = false;
-let currentQuery = "";
+const tableFilter = document.getElementById("tableFilter");
+const fieldFilter = document.getElementById("fieldFilter");
+let catalog = [];
+let activeSearch = {};
+let searchVersion = 0;
+let detailVersion = 0;
 let currentPage = 1;
 let totalPages = 1;
 
@@ -25,6 +30,29 @@ function textNode(tag, className, text) {
   element.textContent = text == null ? "" : String(text);
   return element;
 }
+function setOptions(select, placeholder, options) {
+  const first = new Option(placeholder, "");
+  select.replaceChildren(first, ...options.map(({ value, label }) => new Option(label, value)));
+  select.disabled = options.length === 0;
+}
+
+function updateFields() {
+  const sources = tableFilter.value ? catalog.filter((table) => table.name === tableFilter.value) : catalog;
+  const fields = new Map();
+  for (const table of sources) {
+    for (const { key, label } of table.fields) {
+      if (!fields.has(key)) fields.set(key, label);
+    }
+  }
+  setOptions(fieldFilter, "Все поля", Array.from(fields, ([value, label]) => ({ value, label })));
+}
+
+function recordTitle(record) {
+  const fields = record.fields ?? {};
+  const names = [fields.surname, fields.name, fields.middlename].filter(Boolean).join(" ");
+  return names || fields["Ф.И.О."] || fields.phone || fields.address || fields.series || Object.values(fields).find(Boolean) || "Запись";
+}
+
 function showEmpty(title, message) {
   const box = textNode("div", "empty-state", "");
   box.append(textNode("div", "empty-symbol", "⌕"), textNode("strong", "", title), textNode("p", "", message));
@@ -36,7 +64,7 @@ function renderRecord(record) {
   const icon = textNode("div", "record-icon", String(record.source || "T").slice(0, 2).toUpperCase());
   const headline = textNode("div", "", "");
   const fields = Object.entries(record.fields || {}).filter(([, value]) => String(value ?? "").trim() !== "");
-  const firstValue = fields.map(([, value]) => String(value)).find(Boolean) || "Запись";
+  const firstValue = recordTitle(record);
   headline.append(textNode("div", "record-name", firstValue.slice(0, 160)));
   headline.append(textNode("div", "record-meta", "Таблица: " + (record.source || "Источник")));
   head.append(icon, headline);
@@ -46,15 +74,16 @@ function renderRecord(record) {
     item.append(textNode("div", "field-label", label), textNode("div", "field-value", value));
     grid.append(item);
   });
-  const open = textNode("button", "open-record", "Показать все поля →");
+  const open = textNode("button", "open-record", "Открыть карточку →");
   open.type = "button";
   open.addEventListener("click", () => openDetails(record));
   card.append(head, grid, open);
   return card;
 }
-function openDetails(record) {
+async function openDetails(record) {
+  const version = ++detailVersion;
   const dialog = document.getElementById("recordDialog");
-  document.getElementById("dialogTitle").textContent = Object.values(record.fields || {}).find(Boolean) || "Запись";
+  document.getElementById("dialogTitle").textContent = recordTitle(record);
   document.getElementById("dialogSource").textContent = "Таблица: " + (record.source || "Источник");
   const fieldsNode = document.getElementById("dialogFields");
   const fragment = document.createDocumentFragment();
@@ -64,7 +93,27 @@ function openDetails(record) {
     fragment.append(item);
   });
   fieldsNode.replaceChildren(fragment);
-  dialog.showModal();
+  const relatedSection = document.getElementById("dialogRelated");
+  const relatedList = document.getElementById("dialogRelatedList");
+  relatedSection.hidden = true;
+  relatedList.replaceChildren();
+  if (!dialog.open) dialog.showModal();
+  try {
+    const related = await api.related(record.recordIndex);
+    if (version !== detailVersion || !dialog.open || !related.length) return;
+    relatedSection.hidden = false;
+    for (const row of related) {
+      const button = textNode("button", "button button-secondary", row.source + " · " + recordTitle(row));
+      button.type = "button";
+      button.addEventListener("click", () => openDetails(row));
+      relatedList.append(button);
+    }
+  } catch {
+    if (version === detailVersion && dialog.open) {
+      relatedSection.hidden = false;
+      relatedList.textContent = "Не удалось загрузить связанные записи.";
+    }
+  }
 }
 function updatePagination(page, pages) {
   currentPage = page;
@@ -75,23 +124,25 @@ function updatePagination(page, pages) {
   document.getElementById("prevPage").disabled = page <= 1;
   document.getElementById("nextPage").disabled = page >= pages;
 }
-async function search(page = 1) {
+async function search(page = 1, useFilters = true) {
   if (!loaded) {
     setStatus("База не открыта", "Сначала нажми «Открыть базу» и выбери папку с Cronos или текстовыми выгрузками.", "", "error");
     return;
   }
-  currentQuery = queryNode.value.trim();
-  resultsNode.replaceChildren(textNode("div", "empty-state", "Ищу по всем загруженным таблицам…"));
-  const response = await api.search({ query: currentQuery, page });
+  const version = ++searchVersion;
+  if (useFilters) activeSearch = { query: queryNode.value.trim(), table: tableFilter.value, field: fieldFilter.value };
+  const { query, table } = activeSearch;
+  document.getElementById("exportButton").disabled = true;
+  resultsNode.replaceChildren(textNode("div", "empty-state", "Ищу записи…"));
+  const response = await api.search({ ...activeSearch, page });
+  if (version !== searchVersion) return;
   if (!response.ok) {
     setStatus("Поиск не выполнен", response.reason || "Не удалось выполнить поиск.", "", "error");
     showEmpty("Поиск не выполнен", response.reason || "Проверь, что база открыта.");
     return;
   }
   document.getElementById("resultSummary").textContent =
-    currentQuery
-      ? formatCount(response.total) + " совпадений по запросу «" + currentQuery + "»"
-      : "Показаны все " + formatCount(response.total) + " записей из загруженных таблиц";
+    formatCount(response.total) + " записей" + (table ? " · " + table : "") + (query ? " · «" + query + "»" : "");
   document.getElementById("exportButton").disabled = response.total === 0;
   if (!response.records.length) {
     showEmpty("Ничего не найдено", "Попробуй изменить запрос.");
@@ -103,10 +154,17 @@ async function search(page = 1) {
 async function openDatabase() {
   const button = document.getElementById("openDatabase");
   button.disabled = true;
+  const canSearch = loaded;
+  loaded = false;
+  ++searchVersion;
+  document.getElementById("searchButton").disabled = true;
+  document.getElementById("exportButton").disabled = true;
   setStatus("Открываю базу", "Выбери папку с файлами CroBank.dat или с текстовым экспортом.");
   try {
     const response = await api.openDatabase();
     if (response.canceled) {
+      loaded = canSearch;
+      if (loaded) await search(currentPage, false);
       setStatus("Открытие отменено", "Папка базы не выбрана.");
       return;
     }
@@ -121,6 +179,10 @@ async function openDatabase() {
       return;
     }
     loaded = true;
+    catalog = response.catalog ?? [];
+    setOptions(tableFilter, "Все таблицы", catalog.map(({ name }) => ({ value: name, label: name })));
+    updateFields();
+    document.getElementById("pagination").hidden = true;
     queryNode.value = "";
     document.getElementById("recordCount").textContent = formatCount(response.recordCount);
     document.getElementById("tableCount").textContent = formatCount(response.tableCount);
@@ -136,21 +198,29 @@ async function openDatabase() {
     setStatus("Ошибка приложения", error.message || String(error), "Проверь папку и повтори попытку.", "error");
   } finally {
     button.disabled = false;
+    document.getElementById("searchButton").disabled = !loaded;
+    if (!loaded) {
+      catalog = [];
+      setOptions(tableFilter, "Все таблицы", []);
+      updateFields();
+      document.getElementById("pagination").hidden = true;
+    }
   }
 }
 api.onStatus((payload) => {
   if (payload?.message) setStatus("Обработка базы", payload.message, "Файлы обрабатываются только на этом компьютере.");
 });
 
+tableFilter.addEventListener("change", updateFields);
 document.getElementById("openDatabase").addEventListener("click", openDatabase);
 document.getElementById("searchForm").addEventListener("submit", (event) => { event.preventDefault(); search(1); });
 document.getElementById("clearSearch").addEventListener("click", () => { queryNode.value = ""; queryNode.focus(); });
-document.getElementById("prevPage").addEventListener("click", () => { if (currentPage > 1) search(currentPage - 1); });
-document.getElementById("nextPage").addEventListener("click", () => { if (currentPage < totalPages) search(currentPage + 1); });
+document.getElementById("prevPage").addEventListener("click", () => { if (currentPage > 1) search(currentPage - 1, false); });
+document.getElementById("nextPage").addEventListener("click", () => { if (currentPage < totalPages) search(currentPage + 1, false); });
 document.getElementById("closeDialog").addEventListener("click", () => document.getElementById("recordDialog").close());
 document.getElementById("recordDialog").addEventListener("click", (event) => { if (event.target.id === "recordDialog") event.target.close(); });
 document.getElementById("exportButton").addEventListener("click", async () => {
-  const result = await api.exportResults(currentQuery);
+  const result = await api.exportResults(activeSearch);
   if (result.canceled) return;
   if (!result.ok) {
     setStatus("Не удалось сохранить CSV", result.reason || "Ошибка экспорта.", "", "error");

@@ -5,13 +5,13 @@ const os = require("node:os");
 const { spawn } = require("node:child_process");
 const { randomUUID } = require("node:crypto");
 const { parse } = require("csv-parse/sync");
+const { tableName, fieldKey, buildCatalog, buildLinks, relatedRecords } = require("./bank-schema.cjs");
 
 let win;
 let records = [];
 let tableNames = [];
 let currentFolderName = "";
-let lastQuery = null;
-let lastMatches = [];
+let recordLinks = new Map();
 
 function createWindow() {
   win = new BrowserWindow({
@@ -58,7 +58,7 @@ function detectDelimiter(text) {
 }
 
 function cleanRecord(source, raw) {
-  const fields = {};
+  const fields = Object.create(null);
   for (const [key, value] of Object.entries(raw)) {
     const label = String(key ?? "").replace(/^\ufeff/, "").trim();
     if (!label) continue;
@@ -67,7 +67,7 @@ function cleanRecord(source, raw) {
   return { source, fields };
 }
 
-async function readTextExport(filePath) {
+async function readTextExport(filePath, source) {
   const buffer = await fs.readFile(filePath);
   const text = decodeText(buffer);
   const delimiter = detectDelimiter(text);
@@ -80,7 +80,7 @@ async function readTextExport(filePath) {
     relax_quotes: true,
     trim: false
   });
-  return parsed.map((row) => cleanRecord(path.basename(filePath), row));
+  return parsed.map((row) => cleanRecord(source, row));
 }
 
 async function runConverter(args, timeoutMs = 20 * 60 * 1000) {
@@ -139,8 +139,9 @@ async function readConvertedTables(outputDir) {
       relax_column_count: true,
       relax_quotes: true
     });
-    tables.push(entry.name);
-    for (const row of parsed) loaded.push(cleanRecord(entry.name, row));
+    const source = tableName(entry.name);
+    if (!tables.includes(source)) tables.push(source);
+    for (const row of parsed) loaded.push(cleanRecord(source, row));
   }
   return { loaded, tables };
 }
@@ -154,16 +155,31 @@ async function convertCronosFolder(folder, tempRoot, event) {
   return { imported, logs };
 }
 
-function makeSearch(query) {
-  const q = normalize(query);
+function makeSearch(payload) {
+  const query = normalize(payload.query);
+  const table = String(payload.table ?? "");
+  const field = String(payload.field ?? "");
   const matches = [];
-  for (const record of records) {
-    if (!q || Object.values(record.fields).some((value) => normalize(value).includes(q))) matches.push(record);
+  for (const [index, record] of records.entries()) {
+    if (table && record.source !== table) continue;
+    const fields = Object.entries(record.fields);
+    if (field && !fields.some(([label]) => fieldKey(label) === field)) continue;
+    const nameParts = ["surname", "name", "middlename"]
+      .map((name) => fields.find(([label]) => fieldKey(label) === name)?.[1])
+      .filter(Boolean);
+    const matchingField = fields.some(([label, value]) =>
+      (!field || fieldKey(label) === field) && normalize(value).includes(query));
+    if (!query || matchingField || (!field && nameParts.length > 1 && normalize(nameParts.join(" ")).includes(query))) {
+      matches.push(index);
+    }
   }
-  lastQuery = q;
-  lastMatches = matches;
   return matches;
 }
+
+ipcMain.handle("db:related", (_event, index) => {
+  if (!Number.isInteger(index) || !records[index]) return [];
+  return relatedRecords(records, recordLinks, index);
+});
 
 ipcMain.handle("db:open", async (event) => {
   const result = await dialog.showOpenDialog(win, { title: "Выбери папку базы Cronos", properties: ["openDirectory"] });
@@ -176,7 +192,7 @@ ipcMain.handle("db:open", async (event) => {
   const lower = new Set(localFiles.map((name) => name.toLowerCase()));
   const cronosFiles = localFiles.filter((name) => /\.(dat|tad)$/i.test(name));
   const bankFile = [...lower].find((name) => name === "crobank.dat");
-  const textFiles = localFiles.filter((name) => /\.(txt|csv|tsv)$/i.test(name));
+  const textFiles = localFiles.filter((name) => /\.(txt|csv|tsv)$/i.test(name) || /^[1-578]$/.test(name));
 
   let bankReadError;
   if (bankFile) {
@@ -208,16 +224,14 @@ ipcMain.handle("db:open", async (event) => {
       records = result.imported.loaded;
       tableNames = result.imported.tables;
       currentFolderName = path.basename(folder);
-      lastQuery = null;
-      lastMatches = [];
+      recordLinks = buildLinks(records);
       status(event, "База прочитана: " + records.length.toLocaleString("ru-RU") + " записей.");
-      return { ok: true, mode: "cronos", folderName: currentFolderName, fileCount: cronosFiles.length, tableCount: tableNames.length, recordCount: records.length, tables: tableNames, note: result.logs.stderr.trim() || "Таблицы прочитаны через cronodump." };
+      return { ok: true, mode: "cronos", folderName: currentFolderName, fileCount: cronosFiles.length, tableCount: tableNames.length, recordCount: records.length, tables: tableNames, catalog: buildCatalog(tableNames, records), note: result.logs.stderr.trim() || "Таблицы прочитаны через cronodump." };
     } catch (error) {
       records = [];
       tableNames = [];
       currentFolderName = "";
-      lastQuery = null;
-      lastMatches = [];
+      recordLinks = new Map();
       bankReadError = {
         ok: false,
         reason: "cronodump не смог открыть банк Cronos.",
@@ -237,26 +251,26 @@ ipcMain.handle("db:open", async (event) => {
     const failures = [];
     for (const filename of textFiles) {
       try {
-        const rows = await readTextExport(path.join(folder, filename));
-        loaded.push(...rows);
-        tables.push(filename);
+        const source = tableName(filename, true);
+        const rows = await readTextExport(path.join(folder, filename), source);
+        for (const row of rows) loaded.push(row);
+        if (!tables.includes(source)) tables.push(source);
       } catch (error) {
         failures.push(filename + ": " + (error.message || error));
       }
     }
-    if (!loaded.length) {
+    if (!tables.length) {
       return { ok: false, reason: "Текстовые файлы найдены, но ни один не удалось разобрать.", details: failures.join("\n") || "Не найден заголовок таблицы.", hint: bankReadError?.hint };
     }
     records = loaded;
     tableNames = tables;
     currentFolderName = path.basename(folder);
-    lastQuery = null;
-    lastMatches = [];
+    recordLinks = buildLinks(records);
     status(event, "Текстовые выгрузки открыты: " + records.length.toLocaleString("ru-RU") + " записей.");
     const warnings = bankReadError
       ? ["cronodump не смог открыть банк .dat. Поиск идёт по текстовым выгрузкам из этой папки.", ...failures]
       : failures;
-    return { ok: true, mode: "text", folderName: currentFolderName, fileCount: textFiles.length, tableCount: tableNames.length, recordCount: records.length, tables: tableNames, warnings };
+    return { ok: true, mode: "text", folderName: currentFolderName, fileCount: textFiles.length, tableCount: tableNames.length, recordCount: records.length, tables: tableNames, catalog: buildCatalog(tableNames, records), warnings };
   }
 
   return {
@@ -267,11 +281,11 @@ ipcMain.handle("db:open", async (event) => {
 });
 
 ipcMain.handle("db:search", async (_event, payload = {}) => {
-  if (!records.length) return { ok: false, reason: "Сначала открой папку базы." };
+  if (!tableNames.length) return { ok: false, reason: "Сначала открой папку базы." };
   const query = String(payload.query ?? "");
-  const page = Math.max(1, Number(payload.page) || 1);
+  const page = Math.max(1, Math.trunc(Number(payload.page)) || 1);
   const pageSize = 80;
-  const matches = makeSearch(query);
+  const matches = makeSearch(payload);
   return {
     ok: true,
     query: normalize(query),
@@ -279,7 +293,7 @@ ipcMain.handle("db:search", async (_event, payload = {}) => {
     page,
     pageSize,
     pages: Math.max(1, Math.ceil(matches.length / pageSize)),
-    records: matches.slice((page - 1) * pageSize, page * pageSize),
+    records: matches.slice((page - 1) * pageSize, page * pageSize).map((index) => ({ ...records[index], recordIndex: index })),
     tables: tableNames,
     folderName: currentFolderName
   };
@@ -290,9 +304,9 @@ function csvCell(value) {
   return '"' + text.replace(/"/g, '""') + '"';
 }
 
-ipcMain.handle("db:export", async (_event, query = "") => {
-  if (!records.length) return { ok: false, reason: "Сначала открой базу." };
-  const matches = makeSearch(query);
+ipcMain.handle("db:export", async (_event, payload = {}) => {
+  if (!tableNames.length) return { ok: false, reason: "Сначала открой базу." };
+  const matches = makeSearch(payload).map((index) => records[index]);
   const columns = [...new Set(["Источник", ...matches.flatMap((record) => Object.keys(record.fields))])];
   const header = columns.map(csvCell).join(";");
   const rows = matches.map((record) => columns.map((column) => csvCell(column === "Источник" ? record.source : record.fields[column] ?? "")).join(";"));

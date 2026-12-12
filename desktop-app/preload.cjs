@@ -2,6 +2,7 @@ const { contextBridge, ipcRenderer } = require("electron");
 
 contextBridge.exposeInMainWorld("cronosDesk", {
   openDatabase: () => ipcRenderer.invoke("db:open"),
+  related: (index) => ipcRenderer.invoke("db:related", index),
   search: (payload) => ipcRenderer.invoke("db:search", payload),
   exportResults: (query) => ipcRenderer.invoke("db:export", query),
   onStatus: (callback) => {
