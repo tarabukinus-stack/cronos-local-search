@@ -139,22 +139,22 @@ async function recoverKOD(sourceFolder, useSystem, event, label) {
       break;
     }
 
-    const key = result.stdout.match(/(?:^|\\s)([0-9a-f]{512})(?:\\s|$)/i)?.[1];
+    const key = result.stdout.match(/(?:^|\s)([0-9a-f]{512})(?:\s|$)/i)?.[1];
     if (key) return { key, summary: "" };
 
-    const output = [result.stdout, result.stderr].filter(Boolean).join("\\n");
-    const hints = [...output.matchAll(/-f\\s+([0-9a-f]{4}=[^\\s]+|[0-9a-f]{6})/gi)].map((match) => match[1]);
+    const output = [result.stdout, result.stderr].filter(Boolean).join("\n");
+    const hints = [...output.matchAll(/-f\s+([0-9a-f]{4}=[^\s]+|[0-9a-f]{6})/gi)].map((match) => match[1]);
     const added = hints.filter((fix) => !fixes.has(fix));
     for (const fix of added) fixes.add(fix);
 
-    const usefulLines = output.split(/\\r?\\n/)
+    const usefulLines = output.split(/\r?\n/)
       .filter((line) => /Found |Add the following switches|^-f |Ambiguous result|entries unsolved|KOD estimate|recovered KOD|header rejects/i.test(line))
       .filter((line) => !/KOD estimate/i.test(line))
       .slice(0, 40);
-    summaries.push(usefulLines.join("\\n") || "Автоматически определить полный ключ не удалось.");
+    summaries.push(usefulLines.join("\n") || "Автоматически определить полный ключ не удалось.");
     if (!added.length) break;
   }
-  return { key: "", summary: summaries.filter(Boolean).join("\\n") };
+  return { key: "", summary: summaries.filter(Boolean).join("\n") };
 }
 
 async function readConvertedTables(outputDir) {
@@ -191,8 +191,8 @@ async function convertCronosFolder(folder, tempRoot, event, systemFolder = "") {
     const logs = await runConverter(["export", "--csv", "--no-files", "-o", standardDir, folder], 20 * 60 * 1000);
     const imported = await readConvertedTables(standardDir);
     if (imported.tables.length) return { imported, logs, mode: "standard" };
-    const log = [logs.stderr, logs.stdout].filter(Boolean).join("\\n").trim();
-    reports.push("standard: Конвертер завершился, но не нашёл таблиц." + (log ? "\\n" + log.slice(-5000) : ""));
+    const log = [logs.stderr, logs.stdout].filter(Boolean).join("\n").trim();
+    reports.push("standard: Конвертер завершился, но не нашёл таблиц." + (log ? "\n" + log.slice(-5000) : ""));
   } catch (error) {
     reports.push("standard: " + String(error.message || error).slice(-5000));
   }
@@ -242,7 +242,7 @@ async function convertCronosFolder(folder, tempRoot, event, systemFolder = "") {
     reports.push("dbcrack: " + String(error.message || error).slice(-4000));
   }
 
-  throw new Error(reports.join("\\n\\n"));
+  throw new Error(reports.join("\n\n"));
 }
 
 function makeSearch(query) {
